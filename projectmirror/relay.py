@@ -28,6 +28,9 @@ MAX_CHANGED = 100
 MAX_HASH_BYTES = 2_000_000
 MAX_NOTE = 1200
 AGENTS = ("claude", "codex", "cursor")
+# Hook-capable hosts are listed above. Any other agent (Gemini CLI, Antigravity, OpenCode,
+# Cline, ...) can still join through `relay start` / the MCP note tool under its own label.
+GENERIC_AGENT = re.compile(r"[a-z][a-z0-9_-]{1,31}")
 EVENTS = {
     "claude": ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "UserPromptSubmit", "Stop", "SessionEnd"),
     "codex": ("SessionStart", "PreToolUse", "PostToolUse", "PreCompact", "UserPromptSubmit", "Interrupt", "Stop", "SessionEnd"),
@@ -53,15 +56,28 @@ def _text(value: str) -> str:
     return redacted[:MAX_NOTE]
 
 
+def _store_path() -> Path:
+    return Path(os.environ.get("MIRRORMAP_RELAY_HOME", "~/.mirrormap/relay")).expanduser().resolve()
+
+
 def relay_home() -> Path:
-    root = Path(os.environ.get("MIRRORMAP_RELAY_HOME", "~/.mirrormap/relay")).expanduser().resolve()
+    root = _store_path()
     if root.exists() and not root.is_dir():
         raise AuditError("Relay storage location is not a directory")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if os.name != "nt":
-        # Reject world/group-readable stores rather than silently changing user policy.
-        if root.stat().st_mode & 0o077:
-            raise AuditError("Relay store must be private (chmod 700 the relay directory)")
+    if os.name != "nt" and root.stat().st_mode & 0o077:
+        owned = root.stat().st_uid == os.getuid()
+        if owned:
+            # Our own directory with loose bits (older version, umask, backup restore):
+            # tighten it instead of letting every hook fail silently.
+            try:
+                os.chmod(root, 0o700)
+            except OSError:
+                pass
+        if not owned:
+            raise AuditError("Relay store belongs to another user and must be private")
+        # Still loose after chmod means this filesystem ignores POSIX modes (Windows-mounted
+        # or network drives). Refusing would stop all recording, so continue; `relay doctor` reports it.
     return root
 
 
@@ -241,7 +257,7 @@ def _session_id(agent: str, native: str, workspace: Path) -> str:
 
 
 def _create(conn: sqlite3.Connection, agent: str, native: str, workspace: Path) -> str:
-    if agent not in AGENTS:
+    if agent not in AGENTS and not GENERIC_AGENT.fullmatch(agent):
         raise AuditError("Unsupported agent")
     if not native or len(native) > 300:
         raise AuditError("Host session identifier missing or invalid")
@@ -279,11 +295,14 @@ def ingest_hook(agent: str, event: str, payload: dict, project: str | Path | Non
             return {"recorded": False, "reason": "ambiguous-multi-root-workspace"}
     directory = directory or os.environ.get("CLAUDE_PROJECT_DIR") or os.environ.get("CURSOR_PROJECT_DIR") or os.getcwd()
     workspace = _workspace(directory)
-    store = Path(os.environ.get("MIRRORMAP_RELAY_HOME", "~/.mirrormap/relay")).expanduser().resolve()
+    store = _store_path()
     if store == workspace or workspace in store.parents:
         raise AuditError("Relay store must stay OUTSIDE the audited project")
     if project is not None and workspace != _workspace(project):
-        return {"recorded": False, "reason": "outside-approved-project"}
+        # Another git worktree of the approved project is still the same project.
+        from .relay_sync import same_project
+        if not same_project(workspace, project):
+            return {"recorded": False, "reason": "outside-approved-project"}
     native = ((payload.get("conversation_id") if agent == "cursor" else None) or
               payload.get("session_id") or payload.get("conversation_id")
               or (os.getenv("MIRRORMAP_RELAY_NATIVE_SESSION_ID") if agent == "cursor" else None))
@@ -354,22 +373,38 @@ def ingest_hook(agent: str, event: str, payload: dict, project: str | Path | Non
         conn.close()
 
 
-def list_sessions(workspace: str | Path | None = None, limit: int = 30) -> list[dict]:
+def list_sessions(workspace: str | Path | None = None, limit: int = 30, *, context_only: bool = False) -> list[dict]:
+    """Newest first. A bare session start has no notes, so every entry says whether it has
+    recorded context (`has_context`) and when that was last written (`last_context_at`)."""
     if limit < 1 or limit > 100:
         raise AuditError("Limit must be from 1 to 100")
     conn = _connect()
     try:
         where, params = "", []
         if workspace is not None:
-            where = " WHERE workspace=?"
-            params.append(str(_workspace(workspace)))
-        rows = conn.execute("SELECT id,agent,workspace,title,status,goal,next_step,updated_at "
-                            "FROM sessions" + where + " ORDER BY updated_at DESC,id DESC LIMIT ?",
-                            (*params, limit)).fetchall()
+            from .relay_sync import matching_workspaces
+            names = matching_workspaces(conn, workspace)
+            if not names:
+                return []
+            where = " WHERE workspace IN (%s)" % ",".join("?" * len(names))
+            params.extend(names)
+        rows = conn.execute("SELECT id,agent,workspace,title,status,goal,next_step,completed,decisions,blockers,"
+                            "updated_at FROM sessions" + where + " ORDER BY updated_at DESC,id DESC",
+                            params).fetchall()
         from .relay_state import suggest_stage
         result = []
         for row in rows:
-            entry = dict(row)
+            entry = {k: row[k] for k in ("id", "agent", "workspace", "title", "status", "goal", "next_step", "updated_at")}
+            entry["has_context"] = bool(row["goal"] or row["next_step"] or row["completed"] != "[]"
+                                        or row["decisions"] != "[]" or row["blockers"] != "[]")
+            if context_only and not entry["has_context"]:
+                continue
+            noted = conn.execute("SELECT seq,created_at FROM events WHERE session_id=? AND kind IN "
+                                 "('agent-note','project-save') ORDER BY seq DESC LIMIT 1", (row["id"],)).fetchone()
+            entry["last_context_at"] = noted["created_at"] if noted else None
+            # Event sequence numbers are global and strictly increasing, so they order notes
+            # exactly even when two agents write within the same second.
+            entry["last_context_seq"] = noted["seq"] if noted else None
             latest = conn.execute("SELECT seq FROM events WHERE session_id=? ORDER BY seq DESC LIMIT 1",
                                   (row["id"],)).fetchone()
             entry["latest_checkpoint"] = latest["seq"] if latest else None
@@ -385,6 +420,8 @@ def list_sessions(workspace: str | Path | None = None, limit: int = 30) -> list[
                     entry["stage"], entry["stage_basis"] = stage, "explicit_note"
                     break
             result.append(entry)
+            if len(result) >= limit:
+                break
         return result
     finally:
         conn.close()
@@ -800,6 +837,18 @@ def main(argv: list[str] | None = None) -> int:
     p = cmds.add_parser("sessions", help="list saved sessions for the current user")
     p.add_argument("--workspace")
     p.add_argument("--limit", type=int, default=30)
+    p.add_argument("--with-context", action="store_true", help="only sessions that recorded a goal, next step or notes")
+    p = cmds.add_parser("catchup", help="newest recorded task context for a project from any agent (read-only)")
+    p.add_argument("--project", default=".")
+    p.add_argument("--exclude-session", help="your own session id, so it is never reported back to you")
+    p.add_argument("--no-verify", action="store_true", help="skip journal and working-tree checks (faster)")
+    p = cmds.add_parser("start", help="create or reuse a session for an agent without hooks, and print the handoff")
+    p.add_argument("--agent", required=True, help="a label for this agent, e.g. gemini, antigravity, opencode")
+    p.add_argument("--project", default=".")
+    p.add_argument("--new", action="store_true", help="always create a fresh session instead of reusing a recent one")
+    p.add_argument("--native-id", help="stable id from your host to make the session id deterministic")
+    p = cmds.add_parser("doctor", help="explain why recording or handoff may not be working here")
+    p.add_argument("--project", default=".")
     p = cmds.add_parser("inspect", help="show a session and its verification state")
     p.add_argument("--session", required=True)
     p = cmds.add_parser("verify", help="verify journal and workspace fingerprint")
@@ -851,9 +900,20 @@ def main(argv: list[str] | None = None) -> int:
                 result = ingest_hook(args.agent, args.event, event, args.project, capture_context=args.capture_context, mode=args.mode)
                 is_start = args.event.lower() == "sessionstart"
                 is_prompt = args.event in {"UserPromptSubmit", "beforeSubmitPrompt"}
+                from . import relay_sync
+                if not result.get("recorded") and result.get("reason") not in relay_sync.EXPECTED_SKIPS:
+                    relay_sync.log_issue(args.agent, args.event, result.get("reason"))
                 if result.get("recorded") and (is_start or is_prompt):
                     sid = result["session_id"]
                     message = milestone_reminder(sid, args.mode) if args.agent != "cursor" or is_start else None
+                    if is_start and args.mode != "manual":
+                        # Hand the new agent the newest recorded context from any earlier session.
+                        try:
+                            brief = relay_sync.start_brief(sid)
+                        except (OSError, ValueError, TypeError, AuditError, sqlite3.Error) as exc:
+                            relay_sync.log_issue(args.agent, args.event, f"start brief failed: {type(exc).__name__}: {exc}")
+                            brief = None
+                        message = "\n".join(part for part in (brief, message) if part) or None
                     if args.agent == "cursor":
                         # Cursor's beforeSubmitPrompt output supports prompt gating,
                         # not additional_context injection. Only sessionStart may
@@ -869,12 +929,31 @@ def main(argv: list[str] | None = None) -> int:
                         _json({})
                 else:
                     _json({})
-            except (OSError, ValueError, TypeError, AuditError, sqlite3.Error):
+            except (OSError, ValueError, TypeError, AuditError, sqlite3.Error) as exc:
                 # Fail open for host availability, fail closed for persisted evidence.
+                # The reason goes to a private local log (no payloads) so a silent
+                # failure is no longer invisible; `relay doctor` shows it.
+                from . import relay_sync
+                relay_sync.log_issue(args.agent, args.event, f"{type(exc).__name__}: {exc}")
                 _json({})
             return 0
         if args.command == "sessions":
-            _json(list_sessions(args.workspace, args.limit))
+            _json(list_sessions(args.workspace, args.limit, context_only=args.with_context))
+        elif args.command == "catchup":
+            from .relay_sync import catchup
+            _json(catchup(args.project, exclude_session=args.exclude_session, verify=not args.no_verify))
+        elif args.command == "start":
+            from .relay_sync import catchup, session_for
+            sid, created = session_for(args.agent, args.project, new=args.new, native=args.native_id)
+            _json({"session_id": sid, "created": created, "agent": args.agent.strip().lower(),
+                   "record_progress": _quote_command(engine_command() + ["relay", "note", "--session", sid])
+                                      + " --goal '...' --next '...' --done '...'",
+                   "handoff": catchup(args.project, exclude_session=sid)})
+        elif args.command == "doctor":
+            from .relay_sync import doctor
+            report = doctor(args.project)
+            _json(report)
+            return 0 if report["ok"] else 1
         elif args.command in {"inspect", "verify", "resume", "checkpoint"}:
             _json({"inspect": inspect, "verify": verify, "resume": resume,
                    "checkpoint": checkpoint}[args.command](args.session))

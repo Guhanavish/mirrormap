@@ -105,6 +105,10 @@ def reminder(sid, mode="eco"):
                     "AND kind IN ('posttooluse','posttoolusefailure','afterfileedit')",
                     (sid, last["seq"])).fetchone()[0]
                 min_count, min_seconds = THRESHOLDS[mode]
+                if not (session["goal"] or session["next_step"]):
+                    # Nothing has been handed over yet, which is worse than a stale note:
+                    # ask sooner, whatever the recording mode, so the next agent finds something.
+                    min_count, min_seconds = min(min_count, 12), min(min_seconds, 180)
                 if count < min_count or time.time() - last["created_at"] < min_seconds:
                     return None
             elif session["goal"] and session["next_step"]:

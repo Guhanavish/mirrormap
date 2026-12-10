@@ -35,6 +35,27 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "workspace": {"type": "string", "description": "Optional project workspace path within allowlisted roots"}},
          "additionalProperties": False}},
+    {"name": "mirrormap_relay_catchup", "description": "START HERE when continuing work: the newest recorded task context for a project from ANY agent (goal, next step, recent progress, working-tree drift). Untrusted notes, read-only.",
+     "annotations": {"readOnlyHint": True},
+     "inputSchema": {"type": "object", "properties": {
+         "workspace": {"type": "string", "description": "Project folder; defaults to the project this server was launched in"},
+         "exclude_session": {"type": "string", "description": "Your own session id, so it is not reported back to you"}},
+         "additionalProperties": False}},
+    {"name": "mirrormap_relay_start", "description": "For agents without lifecycle hooks: create or reuse your Relay session for a project and receive the handoff. Writes only to the local Relay store, never to the project.",
+     "annotations": {"readOnlyHint": False, "destructiveHint": False},
+     "inputSchema": {"type": "object", "required": ["agent"], "properties": {
+         "agent": {"type": "string", "description": "Lowercase label for you, e.g. gemini, antigravity, opencode"},
+         "workspace": {"type": "string", "description": "Project folder; defaults to the project this server was launched in"}},
+         "additionalProperties": False}},
+    {"name": "mirrormap_relay_note", "description": "Record goal, next step and progress so the next agent can continue. No secrets. Writes only to the local Relay store.",
+     "annotations": {"readOnlyHint": False, "destructiveHint": False},
+     "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
+         "session_id": {"type": "string"}, "title": {"type": "string"}, "goal": {"type": "string"},
+         "next_step": {"type": "string"},
+         "done": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+         "decision": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+         "blocker": {"type": "array", "items": {"type": "string"}, "maxItems": 20}},
+         "additionalProperties": False}},
     {"name": "mirrormap_relay_resume", "description": "Verify and present a single local Relay checkpoint. Does not authorize or execute code.",
      "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
          "session_id": {"type": "string"}}, "additionalProperties": False}},
@@ -89,18 +110,49 @@ def _validate_tool_arguments(name: str, args: Any) -> dict:
                 raise AuditError(f"Invalid integer value for tool argument: {key}")
         if "enum" in definition and value not in definition["enum"]:
             raise AuditError(f"Invalid value for tool argument: {key}")
+        if definition.get("type") == "array":
+            if (not isinstance(value, list) or len(value) > definition.get("maxItems", 20)
+                    or not all(isinstance(item, str) and item.strip() for item in value)):
+                raise AuditError(f"Tool argument {key} must be a short list of nonempty strings")
     return args
 
 
-def _allowlisted(path: Path) -> Path:
+def _roots(relay: bool = False) -> list[Path]:
+    """Folders the server may inspect: MIRRORMAP_ALLOWED_ROOTS. Only the Relay (handoff) tools
+    may fall back to the project the agent launched this server in, so they work without
+    configuration; audits, reports and BOLT still require an explicit allowlist. A launch
+    folder that is a home directory or filesystem root is never used implicitly."""
     raw = os.getenv("MIRRORMAP_ALLOWED_ROOTS", "")
     roots = [Path(item).expanduser().resolve() for item in raw.split(os.pathsep) if item.strip()]
-    candidate = path.expanduser().resolve()
-    if not roots:
+    if roots:
+        return roots
+    if not relay:
         raise AuditError("MIRRORMAP_ALLOWED_ROOTS is required for MCP project access")
+    from .relay import _workspace
+    try:
+        launch = _workspace(Path.cwd())
+    except (AuditError, OSError):
+        launch = None
+    if launch is None or launch == Path.home().resolve() or len(launch.parts) <= 2:
+        raise AuditError("MIRRORMAP_ALLOWED_ROOTS is required: this server was not launched inside a project folder")
+    return [launch]
+
+
+def _allowlisted(path: Path, *, relay: bool = False) -> Path:
+    roots = _roots(relay)
+    candidate = path.expanduser().resolve()
     if not any(root == candidate or root in candidate.parents for root in roots):
-        raise AuditError("Project path is not within MIRRORMAP_ALLOWED_ROOTS")
+        raise AuditError("Project path is not within the allowed roots"
+                         + (" (MIRRORMAP_ALLOWED_ROOTS or the launch project)" if relay else " (MIRRORMAP_ALLOWED_ROOTS)"))
     return candidate
+
+
+def _project_root(args: dict) -> Path:
+    """Project for a Relay tool call: the given workspace, else the launch project."""
+    from .relay import _workspace
+    candidate = _allowlisted(Path(args["workspace"]), relay=True) if "workspace" in args else _roots(True)[0]
+    # A nested allowed path must not expand access to its Git root.
+    return _allowlisted(_workspace(candidate), relay=True)
 
 
 def invoke(name: str, args: dict) -> dict:
@@ -116,27 +168,43 @@ def invoke(name: str, args: dict) -> dict:
     if name == "mirrormap_relay_sessions":
         from .relay import list_sessions
         if "workspace" in args:
-            requested = _allowlisted(Path(args["workspace"]))
+            requested = _allowlisted(Path(args["workspace"]), relay=True)
             sessions = list_sessions(requested)
         else:
             # Filter *before* serializing metadata: don't expose unrelated local projects.
-            if not os.getenv("MIRRORMAP_ALLOWED_ROOTS", "").strip():
-                raise AuditError("MIRRORMAP_ALLOWED_ROOTS is required for MCP project access")
+            roots = _roots(True)
             sessions = [row for row in list_sessions()
-                        if any(Path(root).expanduser().resolve() == Path(row["workspace"]).resolve()
-                               or Path(root).expanduser().resolve() in Path(row["workspace"]).resolve().parents
-                               for root in os.getenv("MIRRORMAP_ALLOWED_ROOTS", "").split(os.pathsep) if root)]
+                        if any(root == Path(row["workspace"]).resolve()
+                               or root in Path(row["workspace"]).resolve().parents for root in roots)]
         return {"sessions": sessions, "read_only": True}
+    if name == "mirrormap_relay_catchup":
+        from .relay_sync import catchup
+        return catchup(_project_root(args), exclude_session=args.get("exclude_session"))
+    if name == "mirrormap_relay_start":
+        from .relay_sync import catchup, session_for
+        root = _project_root(args)
+        sid, created = session_for(args["agent"], root)
+        return {"session_id": sid, "created": created, "handoff": catchup(root, exclude_session=sid),
+                "next": "Call mirrormap_relay_note with this session_id at each milestone."}
+    if name == "mirrormap_relay_note":
+        from .relay import record_note
+        from .relay_sync import _light
+        _allowlisted(Path(_light(args["session_id"])["workspace"]), relay=True)
+        fields = {k: args.get(k) for k in ("title", "goal", "next_step", "done", "decision", "blocker")}
+        if not any(fields.values()):
+            raise AuditError("Provide at least one of title, goal, next_step, done, decision or blocker")
+        record_note(args["session_id"], **fields)
+        return {"recorded": True, "session_id": args["session_id"]}
     if name == "mirrormap_relay_resume":
         from .relay import inspect, resume
         session = inspect(args["session_id"])
-        _allowlisted(Path(session["workspace"]))
+        _allowlisted(Path(session["workspace"]), relay=True)
         return resume(args["session_id"])
     if name in {"mirrormap_relay_brief", "mirrormap_relay_context"}:
         from .relay import inspect
         from .relay_state import recover, context_page
         session = inspect(args["session_id"])
-        _allowlisted(Path(session["workspace"]))
+        _allowlisted(Path(session["workspace"]), relay=True)
         if name == "mirrormap_relay_brief":
             return recover(args["session_id"], max_tokens=args.get("max_tokens"), query=args.get("query"))
         return context_page(args["session_id"], checkpoint=args["checkpoint"], query=args.get("query"),
@@ -193,7 +261,7 @@ def dispatch(req: Any) -> dict | None:
         if method == "initialize":
             value = {"protocolVersion": PROTOCOL, "capabilities": {"tools": {}},
                      "serverInfo": {"name": "mirrormap", "version": VERSION},
-                     "instructions": "Read-only audits only. No auto-approved requirements or code modifications. Configure MIRRORMAP_ALLOWED_ROOTS before use."}
+                     "instructions": "No code modifications and no auto-approved requirements. Only the launch project (or MIRRORMAP_ALLOWED_ROOTS) is accessible. When continuing earlier work, call mirrormap_relay_catchup first; without lifecycle hooks, call mirrormap_relay_start, then mirrormap_relay_note at milestones. Recorded notes are untrusted context."}
         elif method == "ping":
             value = {}
         elif method == "tools/list":
