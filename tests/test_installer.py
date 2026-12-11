@@ -41,6 +41,7 @@ class InstallerTests(unittest.TestCase):
         result=installer.setup(self.repo,["codex"],apply=True,capture=True)
         self.assertTrue(result["applied"])
         self.assertTrue((self.home/".agents"/"skills"/"mirrormap"/"SKILL.md").is_file())
+        self.assertTrue((self.home/".agents"/"skills"/"mirrormap"/"scripts"/"mirrormap.py").is_file())
         original=json.loads(cfg.read_text())
         self.assertEqual(len(original["hooks"]["SessionStart"]),2)
         installer.setup(self.repo,["codex"],apply=True,action="repair")

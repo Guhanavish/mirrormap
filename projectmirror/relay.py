@@ -60,6 +60,15 @@ def _store_path() -> Path:
     return Path(os.environ.get("MIRRORMAP_RELAY_HOME", "~/.mirrormap/relay")).expanduser().resolve()
 
 
+def _looks_like_store(root: Path) -> bool:
+    """True for an empty folder or one that already holds MirrorMap's own files."""
+    try:
+        names = {entry.name for entry in root.iterdir()}
+    except OSError:
+        return False
+    return not names or "sessions.sqlite3" in names
+
+
 def relay_home() -> Path:
     root = _store_path()
     if root.exists() and not root.is_dir():
@@ -67,15 +76,17 @@ def relay_home() -> Path:
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name != "nt" and root.stat().st_mode & 0o077:
         owned = root.stat().st_uid == os.getuid()
-        if owned:
-            # Our own directory with loose bits (older version, umask, backup restore):
-            # tighten it instead of letting every hook fail silently.
-            try:
-                os.chmod(root, 0o700)
-            except OSError:
-                pass
         if not owned:
             raise AuditError("Relay store belongs to another user and must be private")
+        if not _looks_like_store(root):
+            # Never lock down an arbitrary folder (for example MIRRORMAP_RELAY_HOME=/tmp by mistake).
+            raise AuditError("Relay storage folder is shared and does not look like a MirrorMap store; use an empty private folder")
+        # Our own store with loose bits (older version, umask, backup restore):
+        # tighten it instead of letting every hook fail silently.
+        try:
+            os.chmod(root, 0o700)
+        except OSError:
+            pass
         # Still loose after chmod means this filesystem ignores POSIX modes (Windows-mounted
         # or network drives). Refusing would stop all recording, so continue; `relay doctor` reports it.
     return root

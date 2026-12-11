@@ -164,6 +164,39 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(sid)
         self.assertEqual(self.store.stat().st_mode & 0o077, 0)
 
+    def test_start_brief_keeps_its_instructions_when_notes_are_long(self):
+        a = self.start("claude", "a")
+        relay.record_note(a, goal="g" * 500, next_step="n" * 500,
+                          done=["d" * 300] * 3, decision=["x" * 300] * 3, blocker=["b" * 300] * 3)
+        b = self.start("codex", "b")
+        brief = sync.start_brief(b)
+        self.assertLessEqual(len(brief), 1500)
+        self.assertIn("relay catchup", brief)
+        self.assertIn(b, brief)
+
+    def test_hostile_text_loses_bidi_zero_width_and_ansi(self):
+        flat = sync._flat("ok\u202eevil\u200b\x1b[31m red\x1b[0m\u2028next")
+        self.assertEqual(flat, "ok evil red next")
+
+    def test_old_notes_survive_many_newer_empty_sessions(self):
+        a = self.start("claude", "a")
+        relay.record_note(a, goal="Old but real", next_step="finish it")
+        for i in range(105):
+            self.start("codex", f"empty{i}")
+        data = sync.catchup(self.repo)
+        self.assertEqual(data["goal"], "Old but real")
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_relay_home_never_locks_down_an_unrelated_folder(self):
+        shared = self.root / "shared"
+        shared.mkdir(mode=0o755)
+        os.chmod(shared, 0o755)
+        (shared / "somebody-elses-file.txt").write_text("x")
+        os.environ["MIRRORMAP_RELAY_HOME"] = str(shared)
+        with self.assertRaises(Exception):
+            relay.relay_home()
+        self.assertEqual(shared.stat().st_mode & 0o777, 0o755)
+
     def test_hook_that_cannot_record_leaves_a_reason(self):
         result = self.cli_hook("claude", "SessionStart", {"cwd": str(self.repo)})     # no session id
         self.assertEqual(json.loads(result.stdout), {})

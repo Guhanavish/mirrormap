@@ -4,7 +4,7 @@
 
 `demo-app/` is intentionally incomplete. Its Python code must **not** be used for authentication; it exists to demonstrate that file discovery alone cannot establish correctness.
 
-Use the command sequence in `references/workflow.md`. Without reviewed links, real test evidence, or absence confirmations, the audit will responsibly show **unknown** rather than pretending it found missing/working features.
+Use the command sequence in `skills/mirrormap/references/workflow.md`. Without reviewed links, real test evidence, or absence confirmations, the audit will responsibly show **unknown** rather than pretending it found missing/working features.
 
 To see complete deterministic behavior, run `python -m unittest discover -s tests -v`: the test suite builds synthetic reviewed links and verification facts and checks the resulting classifications.
 

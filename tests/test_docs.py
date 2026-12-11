@@ -28,22 +28,17 @@ class DocsTests(unittest.TestCase):
             self.assertTrue(path.is_file(), f"Missing README linked file: {dest}")
 
     def test_skill_metadata_and_bundle_sync(self):
-        main = (ROOT / "SKILL.md").read_text(encoding="utf-8")
-        bundle = (ROOT / "projectmirror/skill_bundle/SKILL.md").read_text(encoding="utf-8")
-        self.assertEqual(main, bundle)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sync_skill_bundle", ROOT / "scripts" / "sync_skill_bundle.py")
+        sync = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sync)
+        main = (ROOT / "skills" / "mirrormap" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("name: mirrormap", main)
         self.assertIn("version: \"0.6.0b1\"", main)
-        root_refs = ROOT / "references"
-        bundled_refs = ROOT / "projectmirror" / "skill_bundle" / "references"
-        root_names = {p.name for p in root_refs.glob("*.md")}
-        bundle_names = {p.name for p in bundled_refs.glob("*.md")}
-        self.assertEqual(root_names, bundle_names, "Skill references must have identical file sets")
-        self.assertTrue(root_names, "Missing bundled skill references")
-        for name in sorted(root_names):
-            with self.subTest(reference=name):
-                self.assertEqual((root_refs / name).read_bytes(),
-                                 (bundled_refs / name).read_bytes(),
-                                 f"Reference {name} drifted from its packaged copy")
+        self.assertTrue(list((ROOT / "skills" / "mirrormap" / "references").glob("*.md")),
+                        "Missing skill references")
+        self.assertEqual(sync.differences(), [],
+                         "Packaged skill copy drifted; run: python scripts/sync_skill_bundle.py")
 
     def test_generated_html_escapes_untrusted_source_text(self):
         with tempfile.TemporaryDirectory() as tmp:

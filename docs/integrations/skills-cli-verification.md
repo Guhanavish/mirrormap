@@ -1,6 +1,6 @@
 # Verified Skills CLI install: Codex, clean GitHub runner
 
-MirrorMap provides a portable `SKILL.md` and a separate Python audit CLI. **Installing the skill does not install the Python package or prove a Codex agent can autonomously perform a full audit.** The guide documents precisely what has been verified.
+MirrorMap provides a portable `SKILL.md` (in `skills/mirrormap/`, so the installer copies only the skill, about 70 KB, and not the whole repository) and a separate Python audit CLI. **Installing the skill does not install the Python package or prove a Codex agent can autonomously perform a full audit.** The guide documents precisely what has been verified.
 
 ## Confirmed reproducible installation
 

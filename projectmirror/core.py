@@ -17,7 +17,11 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "1.0"
-SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", ".next", ".nuxt", "dist", "build", "coverage", "venv", ".venv", "__pycache__", ".projectmirror", ".terraform", "target", ".cache"}
+# Agent configuration folders hold installed skills and hook settings, never the project's own
+# source. Without this, a project that has MirrorMap's skill installed audited its own copy.
+AGENT_DIRS = {".agents", ".claude", ".codex", ".cursor", ".windsurf", ".kiro", ".roo", ".continue",
+              ".trae", ".qwen", ".devin", ".gemini", ".opencode", ".cline"}
+SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", ".next", ".nuxt", "dist", "build", "coverage", "venv", ".venv", "__pycache__", ".projectmirror", ".terraform", "target", ".cache"} | AGENT_DIRS
 SECRET_NAMES = {".env", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "credentials.json", "secrets.json", "settings.local.json"}
 SOURCE_EXTS = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb", ".php", ".c", ".cpp", ".h", ".hpp", ".cs", ".html", ".vue", ".svelte", ".json"}
 MAX_SOURCE_BYTES = 512_000

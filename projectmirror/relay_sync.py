@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 import secrets
 import shlex
 import time
@@ -26,12 +27,16 @@ MAX_VERIFIED_CANDIDATES = 8
 MAX_LIST_ITEMS = 10
 REUSE_SECONDS = 6 * 3600
 STALE_TOOL_EVENTS = 10
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 
 
 def _flat(value, limit: int = 240) -> str:
     """One-line, control-character-free text for injection into another agent's context."""
-    text = re.sub(r"\s+", " ", _CONTROL.sub(" ", str(value))).strip()
+    text = _ANSI.sub(" ", str(value))
+    # Drop control, format (bidi overrides, zero-width) and line/paragraph separator characters.
+    text = "".join(" " if unicodedata.category(c) in {"Cc", "Cf", "Zl", "Zp"} else c for c in text)
+    text = re.sub(r"\s+", " ", _CONTROL.sub(" ", text)).strip()
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
@@ -209,10 +214,15 @@ def catchup(workspace, *, exclude_session: str | None = None, verify: bool = Tru
     and a session with partial notes inherits the missing goal/next step from older ones.
     """
     root = relay._workspace(workspace)
-    rows = [r for r in relay.list_sessions(root, 100)
-            if r["id"] != exclude_session and r["status"] != "resumed_elsewhere"]
-    contexted = sorted((r for r in rows if r["has_context"]),
-                       key=lambda r: (r["last_context_seq"] or 0, r["updated_at"]), reverse=True)
+    def eligible(r):
+        return r["id"] != exclude_session and r["status"] != "resumed_elsewhere"
+    # Sessions that carry notes are fetched on their own so that many newer empty restarts
+    # (one per host start) can never push older notes past the listing limit.
+    with_notes = [r for r in relay.list_sessions(root, 100, context_only=True) if eligible(r)]
+    seen = {r["id"] for r in with_notes}
+    rows = sorted(with_notes + [r for r in relay.list_sessions(root, 30) if eligible(r) and r["id"] not in seen],
+                  key=lambda r: (r["updated_at"], r["id"]), reverse=True)
+    contexted = sorted(with_notes, key=lambda r: (r["last_context_seq"] or 0, r["updated_at"]), reverse=True)
     warnings: list[str] = []
     usable: list[tuple[dict, dict]] = []
     for row in contexted[:MAX_VERIFIED_CANDIDATES]:
@@ -326,13 +336,17 @@ def start_brief(sid: str, *, max_chars: int = 1500) -> str | None:
             lines.append(f"{label}: " + "; ".join(_flat(x, 120) for x in data[key][-3:]))
     if activity["tool_events_since_note"]:
         lines.append(f"{activity['tool_events_since_note']} tool events were recorded after that note, so it may be stale.")
-    lines.append("Verified brief with working-tree changes: " +
-                 relay._quote_command(engine + ["relay", "catchup", "--project", str(root)]))
-    lines.append("Record your own progress: " +
-                 relay._quote_command(engine + ["relay", "note", "--session", sid]) +
-                 " --goal '...' --next '...' --done '...'")
-    text = "\n".join(lines)
-    return text if len(text) <= max_chars else text[:max_chars - 1] + "…"
+    footer = ["Verified brief with working-tree changes: " +
+              relay._quote_command(engine + ["relay", "catchup", "--project", str(root)]),
+              "Record your own progress: " +
+              relay._quote_command(engine + ["relay", "note", "--session", sid]) +
+              " --goal '...' --next '...' --done '...'"]
+    # The footer tells the agent how to verify and how to record; it must never be what gets cut.
+    room = max_chars - len("\n".join(footer)) - 1
+    body = "\n".join(lines)
+    if len(body) > room:
+        body = body[:max(room - 1, 0)].rstrip() + "…"
+    return body + "\n" + "\n".join(footer)
 
 
 # ---------------------------------------------------------------- agents without hooks

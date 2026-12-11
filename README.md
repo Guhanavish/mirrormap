@@ -22,7 +22,7 @@ No separate Python or Node.js required. Unsigned development preview. [Direct re
 [![Python](https://img.shields.io/badge/Python-3.10%2B-29423C?logo=python&logoColor=white)](pyproject.toml)
 [![MIT](https://img.shields.io/badge/License-MIT-29423C)](LICENSE)
 [![Official beta](https://img.shields.io/badge/Release-v0.4.0--beta-2D6254)](https://github.com/Guhanavish/mirrormap/releases/tag/v0.4.0-beta)
-[![Agent Skill](https://img.shields.io/badge/Open_Agent_Skill-SKILL.md-A5D9B4)](SKILL.md)
+[![Agent Skill](https://img.shields.io/badge/Open_Agent_Skill-SKILL.md-A5D9B4)](skills/mirrormap/SKILL.md)
 
 [![Start Auditing](https://img.shields.io/badge/START_AUDITING-Quick_Start-9AE0BC?style=for-the-badge&logo=python&logoColor=14231C)](#get-a-result-in-one-command)
 [![Read the Guide](https://img.shields.io/badge/READ_THE_GUIDE-Documentation-18313A?style=for-the-badge&logo=readthedocs&logoColor=white)](docs/getting-started.md)
@@ -55,7 +55,7 @@ For agents supported by the independent [Skills CLI](https://www.skills.sh/docs)
 npx skills add Guhanavish/mirrormap
 ```
 
-This requires a recent Node.js runtime for the installer (the Skills CLI's current minimum is Node.js 22.20+); MirrorMap's underlying Python CLI separately requires Python 3.10+. **Installation with every individual agent has not been certified**. You can always use the repository directly with `python -m projectmirror`, or install the root [`SKILL.md`](SKILL.md) manually following your agent's instructions. See the [install and integration guide](docs/getting-started.md).
+This requires a recent Node.js runtime for the installer (the Skills CLI's current minimum is Node.js 22.20+); MirrorMap's underlying Python CLI separately requires Python 3.10+. **Installation with every individual agent has not been certified**. You can always use the repository directly with `python -m projectmirror`, or copy the [`skills/mirrormap`](skills/mirrormap/SKILL.md) folder manually following your agent's instructions. See the [install and integration guide](docs/getting-started.md).
 
 ## Universal Installer (development preview)
 
@@ -123,10 +123,14 @@ Save the latest task stage and switch agents at any time, not only on interrupti
 python -m pip install .
 python -m projectmirror relay install-hooks --agent codex --project /absolute/path/to/app  # preview
 python -m projectmirror relay install-hooks --agent codex --project /absolute/path/to/app --apply
-# On Agent B (same machine/user, shared local store):
-python -m projectmirror relay sessions
+# On Agent B (same machine/user, shared local store): newest recorded context from ANY agent
+python -m projectmirror relay catchup --project /absolute/path/to/app
+# Or list and resume one specific session
+python -m projectmirror relay sessions --with-context
 python -m projectmirror relay resume --session SESSION_ID
 ```
+
+**Any agent, and when a handoff looks empty.** Agents without lifecycle hooks (Gemini CLI, Antigravity, OpenCode, Cline and others) join with `relay start --agent NAME --project .` or the MCP tools `mirrormap_relay_start`, `mirrormap_relay_note` and `mirrormap_relay_catchup`. Hooks record *what happened*; only a `relay note` records *what the task is*, so agents must write a goal and next step before stopping. Hooked agents are handed the newest notes automatically at session start. `relay catchup` ignores newer empty sessions, treats git worktrees as one project, and flags notes that may be stale. If something still doesn't arrive, `relay doctor --project .` reports missing hooks, a different store (another OS, WSL, container or machine each have their own), and recent hook errors from a private log.
 
 Also supported as **adapter previews**: `--agent claude` and `--agent cursor`, each requiring their own reviewed hook install and a compatible host. The input schemas are tested using simulated events; real host behavior, especially crash recovery, requires separate end-to-end testing. Both `mirrormap relay ...` and `python -m projectmirror relay ...` work after installing the CLI.
 
@@ -134,7 +138,7 @@ To link the continuing agent's new tracked session to the previous one, only aft
 
 Relay stores a **private, local SQLite event journal** and bounded Git file fingerprints, not raw prompts by default, complete transcripts, or source contents. Opt-in excerpts may include sensitive material despite best-effort redaction. A host-generated SessionStart instruction encourages the agent to record structured milestones (`relay note`) so the next agent knows the actual goal and unfinished step. When the host doesn't supply that information, the recorder cannot infer it. Changed workspaces and pending commands are flagged for reconciliation; **resuming never authorizes code edits**.
 
-[**Relay setup, commands, privacy and limitations**](docs/guides/relay.md) · [**Agent skill Relay instructions**](references/relay.md)
+[**Relay setup, commands, privacy and limitations**](docs/guides/relay.md) · [**Agent skill Relay instructions**](skills/mirrormap/references/relay.md)
 
 ### Check an Agent A → Agent B handoff
 
@@ -273,7 +277,7 @@ The modes share the same evidence rules. **PR mode does not automatically prove 
 
 <div align="center">
 <table>
-<tr><td width="50%"><b>🧠 Agent Skill</b><br>Use <a href="SKILL.md">SKILL.md</a> with Agent Skills-compatible clients; preview installation before copying files.</td><td width="50%"><b>⌨️ CLI</b><br><code>python -m projectmirror audit ...</code> for repeatable inspection and offline reports.</td></tr>
+<tr><td width="50%"><b>🧠 Agent Skill</b><br>Use <a href="skills/mirrormap/SKILL.md">SKILL.md</a> with Agent Skills-compatible clients; preview installation before copying files.</td><td width="50%"><b>⌨️ CLI</b><br><code>python -m projectmirror audit ...</code> for repeatable inspection and offline reports.</td></tr>
 <tr><td><b>🔌 Local MCP (experimental)</b><br>Three allowlisted, read-only tools exposed via stdio JSON-RPC. <a href="docs/integrations/mcp.md">Setup and limits</a>.</td><td><b>🐍 Python API</b><br><code>from projectmirror.experience import audit_project</code> for custom workflows. <a href="docs/integrations/python-api.md">Examples</a>.</td></tr>
 <tr><td><b>⚙️ GitHub Actions example</b><br>Generate artifact reports on pull requests; no auto-fixes. <a href="examples/github-actions/README.md">See workflow</a>.</td><td><b>🗺 Offline dashboard</b><br>Self-contained HTML report, generated with the audit. No hosted account needed.</td></tr>
 </table>
@@ -333,7 +337,7 @@ MirrorMap also ships a [reusable composite action](action.yml) for repositories 
 - **Stale evidence doesn't count:** `complete` requires revision-matched verification for acceptance criteria.
 - **Honest errors:** missing specs, inaccessible tools and uncertainty are surfaced as limitations.
 
-Read [SECURITY.md](SECURITY.md) and [the evidence model](references/data-model.md).
+Read [SECURITY.md](SECURITY.md) and [the evidence model](skills/mirrormap/references/data-model.md).
 
 ## Build with us
 

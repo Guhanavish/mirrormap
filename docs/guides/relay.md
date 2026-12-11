@@ -107,12 +107,42 @@ If the project changed since the checkpoint, or if a tool was left in flight, th
 - **Privacy:** Even path names and task summaries may be sensitive. The store is local; don't sync or upload it without reviewing its contents and setting up protection.
 - **Coverage:** Only hook events that the agent actually emits are recorded. An unexpected host crash can lose operations since the last durable event. Skills without hooks cannot record automatically.
 
+## Catch up in one command (any agent)
+
+Every host restart creates a new, empty session, so "the newest session" is usually not the one with the notes. Use `catchup`, which finds the right session for you:
+
+```bash
+mirrormap relay catchup --project .   # goal, next step, decisions, what changed since the last note
+mirrormap relay sessions --with-context # only sessions that actually carry notes
+```
+
+`catchup` (CLI and MCP) verifies each journal and skips tampered ones with a warning; the brief injected at session start skips that check to stay fast, so it is labelled untrusted and points at `catchup` for the verified view. `catchup` ranks sessions by their most recent note (not by start time), fills a missing goal or next step from an older session and says so in `provenance`, treats git worktrees of one repository as the same project, and warns when the workspace changed or many tool calls happened after the last note (`note_may_be_stale`). Everything it returns is untrusted data and `execution_authorized` stays false.
+
+With hooks (Claude Code, Codex, Cursor) the same brief is injected automatically at session start, except in `manual` mode. Agents without hooks do it explicitly:
+
+```bash
+mirrormap relay start --agent gemini --project .   # creates or reuses a session, prints the brief
+mirrormap relay note --session <SESSION_ID> --goal "..." --next "..." --done "..."   # before finishing (the id is printed by `relay start`)
+```
+
+`--agent` accepts any short lowercase label (`gemini`, `antigravity`, `windsurf`, ...). A session is reused when the same agent worked in the same workspace within six hours.
+
+## Check that it works
+
+```bash
+mirrormap relay doctor --project .
+```
+
+Reports where the store lives, which agents have hooks installed, how many sessions have notes, and the most recent hook failures. Hook failures never block the agent; they are written to a private `hook-issues.log` in the store (no payloads) so that "it works only randomly" can be diagnosed.
+
 ## MCP session discovery
 
-If you are using MirrorMap's read-only MCP server, configure `MIRRORMAP_ALLOWED_ROOTS` to the permitted workspace(s). The server advertises `mirrormap_relay_sessions` (optionally filter by workspace) and `mirrormap_relay_resume` (requires a selected session ID). Only sessions inside the allowlisted workspace are returned. The MCP server does **not** install hooks, write notes, or resume coding by itself.
+The MCP server advertises `mirrormap_relay_catchup` (read-only), `mirrormap_relay_sessions`, `mirrormap_relay_resume`, `mirrormap_relay_start` and `mirrormap_relay_note`. The Relay tools work in the project the server was launched in without any configuration (a home directory or filesystem root is refused); set `MIRRORMAP_ALLOWED_ROOTS` to serve other projects. Audit, report and BOLT tools always need an explicit allowlist. `start` and `note` write only to the Relay store, never to your project, and the server does **not** install hooks or resume coding by itself.
 
 ## Troubleshooting
 
+- **Agent B can't find Agent A's updates:** Run `relay doctor` in both environments and compare the `store.path`. A different OS, WSL distribution, container or remote machine has its own store; point both at one folder with `MIRRORMAP_RELAY_HOME`. Then run `relay catchup`; if it reports no notes, Agent A never ran `relay note`.
+- **Hooks seem to work only sometimes:** `relay doctor` lists recent hook failures. Hook-capable hosts are Claude Code, Codex and Cursor; every other agent must call `relay start` and `relay note` itself.
 - **No sessions shown:** Confirm the Python package is installed, hooks were applied and trusted, the host emitted the relevant events, and both agents run under the same OS user account / `MIRRORMAP_RELAY_HOME`.
 - **Session exists but no task details:** Automatic recording doesn't infer a goal or decisions. Have Agent A write a `relay note` after milestones; the SessionStart hook normally reminds the agent.
 - **Resume says workspace differs:** Check Git status, untracked files, the branch and HEAD. Don't overwrite new work to make the checkpoint match.

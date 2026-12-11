@@ -1,6 +1,6 @@
 # Explicitly keep internal promotional and large media files out of source builds.
 include README.md LICENSE
-recursive-include projectmirror/skill_bundle *.md
+recursive-include projectmirror/skill_bundle *.md *.py
 prune docs/launch
 exclude examples/launch-stats.csv
 exclude assets/mirrormap-30s-demo.mp4

@@ -72,11 +72,15 @@ def _bundle():
 
 
 def _bundle_files(src):
-    return [src / "SKILL.md", *sorted((src / "references").glob("*.md"))]
+    files = [src / "SKILL.md", *sorted((src / "references").glob("*.md"))]
+    if (src / "scripts").is_dir() and not (src / "scripts").is_symlink():
+        files.extend(sorted((src / "scripts").glob("*.py")))
+    return files
 
 
 def _skill_hashes(dest):
-    if not dest.is_dir() or dest.is_symlink() or (dest / "references").is_symlink():
+    if (not dest.is_dir() or dest.is_symlink() or (dest / "references").is_symlink()
+            or (dest / "scripts").is_symlink()):
         return None
     result = {}
     for path in _bundle_files(dest):
@@ -98,7 +102,7 @@ def _install_skill(agent, old):
         # Only replace previously owned files if there are no unexpected entries.
         allowed = set(owned)
         actual_files = {p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file() or p.is_symlink()}
-        if actual_files != allowed or (dest / "references").is_symlink():
+        if actual_files != allowed or (dest / "references").is_symlink() or (dest / "scripts").is_symlink():
             return {"path": str(dest), "status": "existing_unmanaged_or_modified", "hashes": owned}
         if actual == desired:
             return {"path": str(dest), "status": "already_installed", "hashes": owned}

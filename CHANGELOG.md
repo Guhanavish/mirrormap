@@ -1,3 +1,12 @@
+## Unreleased — Relay sync and skill portability
+
+- Add `relay catchup`, `relay start`, `relay doctor` and `relay sessions --with-context`: resolve the session that actually holds notes, merge partial notes with provenance, flag stale notes and workspace drift, and treat git worktrees as one project.
+- Inject a sanitized, size-capped, untrusted handoff brief (a fast variant without the journal-integrity check; `relay catchup` verifies) at session start for hook-capable agents (not in `manual` mode); hookless agents use `relay start`/`relay note` with any agent label.
+- Log hook failures to a private `hook-issues.log` instead of swallowing them; repair or tolerate store permissions on filesystems that ignore chmod; send earlier reminders until a session has a goal and next step.
+- MCP: add `mirrormap_relay_catchup`, `_start` and `_note` (12 tools). Relay tools default to the launch project; audit, report and BOLT still require `MIRRORMAP_ALLOWED_ROOTS`.
+- Move the skill to `skills/mirrormap/` (about 25% shorter, long sections moved into `references/`) so `npx skills add` installs about 70 KB instead of the whole repository; add a self-locating `scripts/mirrormap.py` launcher that never installs anything. Audits now skip installed agent config folders.
+- Fix SKILL.md frontmatter so strict YAML parsers accept it, with a test.
+
 ## Unreleased — Universal Installer preview
 
 - Setup manager with explicit previews, interactive terminal wizard, local agent detection and absolute native runtime hook commands.

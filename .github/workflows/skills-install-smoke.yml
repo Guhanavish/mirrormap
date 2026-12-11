@@ -3,7 +3,8 @@ name: Verify Skills CLI installation and first audit
 on:
   pull_request:
     paths:
-      - SKILL.md
+      - skills/**
+      - scripts/sync_skill_bundle.py
       - docs/getting-started.md
       - docs/guides/first-audit-walkthrough.md
       - docs/integrations/skills-cli-verification.md
@@ -12,7 +13,6 @@ on:
       - tests/test_mcp.py
       - tests/test_docs.py
       - projectmirror/**
-      - references/**
       - pyproject.toml
       - MANIFEST.in
   workflow_dispatch:
@@ -54,8 +54,23 @@ jobs:
           skill_file=".agents/skills/mirrormap/SKILL.md"
           test -s "$skill_file"
           test -s ".agents/skills/mirrormap/references/relay.md"
+          test -s ".agents/skills/mirrormap/scripts/mirrormap.py"
+          # Installing the skill must copy a small folder, not the repository.
+          size_kb=$(du -sk .agents/skills/mirrormap | cut -f1)
+          test "$size_kb" -lt 300 || { echo "Installed skill is ${size_kb} KB"; exit 1; }
+          test ! -e ".agents/skills/mirrormap/MirrorMap-Setup.exe"
           grep -q '^name: mirrormap' "$skill_file"
-          echo "Installed file: $skill_file"
+          echo "Installed file: $skill_file (${size_kb} KB)"
+          # With no engine installed the launcher must say how to install one...
+          set +e
+          python .agents/skills/mirrormap/scripts/mirrormap.py doctor 2> launcher.err
+          status=$?
+          set -e
+          test "$status" -eq 3
+          grep -q "pip install" launcher.err
+          # ...and once the engine is installed it must find it.
+          python -m pip install "$GITHUB_WORKSPACE"
+          python .agents/skills/mirrormap/scripts/mirrormap.py relay --help | grep -q catchup
       - name: Reproduce both example findings from source
         shell: bash
         run: |

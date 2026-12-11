@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory() as temp:
     installed=json.loads(run("setup","--agent","codex","--project",str(project),"--apply"))
     assert installed["applied"]
     assert (home/".agents"/"skills"/"mirrormap"/"SKILL.md").is_file()
+    assert (home/".agents"/"skills"/"mirrormap"/"scripts"/"mirrormap.py").is_file()
     managed=Path(installed["engine"][0])
     assert managed.is_file()
     assert len(installed["engine"])==1

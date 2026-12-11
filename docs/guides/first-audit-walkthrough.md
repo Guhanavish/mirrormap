@@ -70,7 +70,7 @@ The second command creates a separate report directory; compare both outputs. Ne
 4. Confirm an absence only after a suitably scoped, reviewed inspection. Missing grep hits are not sufficient.
 5. Read the plan and explicitly approve each change before allowing any external coding agent to edit source.
 
-See [full audit workflow](../../references/workflow.md), [verification evidence](junit-evidence.md), [the interactive dashboard](interactive-atlas.md), and [the short video storyboard](../launch/demo-script.md).
+See [full audit workflow](../../skills/mirrormap/references/workflow.md), [verification evidence](junit-evidence.md), [the interactive dashboard](interactive-atlas.md), and [the short video storyboard](../launch/demo-script.md).
 
 ## Reproducibility check
 

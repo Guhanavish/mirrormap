@@ -256,7 +256,8 @@ def doctor() -> dict:
 
 
 def install_skill(destination: Path, *, apply: bool) -> dict:
-    src = Path(__file__).resolve().parents[1]
+    # Canonical skill in a source checkout, else the copy packaged inside the installed module.
+    src = Path(__file__).resolve().parents[1] / "skills" / "mirrormap"
     if not (src / "SKILL.md").is_file():
         src = Path(__file__).resolve().parent / "skill_bundle"
     if not (src / "SKILL.md").is_file():
@@ -264,7 +265,7 @@ def install_skill(destination: Path, *, apply: bool) -> dict:
     dest = destination.expanduser().resolve()
     if dest.exists():
         raise AuditError(f"Destination already exists; refusing to overwrite: {dest}")
-    chosen = ["SKILL.md", "references"]
+    chosen = ["SKILL.md", "references"] + (["scripts"] if (src / "scripts").is_dir() else [])
     module_source = Path(__file__).resolve().parent
     preview = {"destination": str(dest), "items": chosen + ["projectmirror"],
                "status": "ready_to_install" if apply else "preview_only"}
