@@ -18,7 +18,7 @@ from . import relay
 from .core import AuditError
 
 NOTE_KINDS = ("agent-note", "project-save")
-TOOL_KINDS = ("posttooluse", "posttoolusefailure", "afterfileedit")
+TOOL_KINDS = ("posttooluse", "posttoolusefailure", "afterfileedit", "agent-command")
 ISSUE_LOG_NAME = "hook-issues.log"
 ISSUE_LOG_MAX = 100_000
 # Expected, non-error reasons a hook declines to record; never worth logging.
@@ -449,6 +449,8 @@ def extract_action(event: str, payload: dict, workspace, *, full_command: bool =
         return None
     action: dict = {"tool": tool or None, "target": target, "command": command,
                     "ok": False if kind.endswith("failure") else (None if kind.startswith("pre") else True)}
+    if full_command and command:
+        action["full"] = True
     ident = _action_id(payload.get("tool_use_id") or payload.get("tool_id"))
     if ident:
         action["id"] = ident
@@ -547,6 +549,131 @@ def _latest_stop_point(rows, exclude_session=None) -> tuple[dict | None, dict | 
     return None, None
 
 
+# ---------------------------------------------------------------- full step-by-step trail
+
+STEP_KINDS = ("posttooluse", "posttoolusefailure", "afterfileedit", "agent-command", "agent-note",
+              "userpromptsubmit", "beforesubmitprompt", "stop", "afteragentresponse", "sessionstart", "sessionend",
+              "handoff-in", "interrupt")
+
+
+def _step(kind: str, detail: dict) -> tuple[str, str] | None:
+    """(type, one-line text) for one journal event; None for bookkeeping events."""
+    action = detail.get("action") if isinstance(detail.get("action"), dict) else None
+    if action and kind in {"posttooluse", "posttoolusefailure", "afterfileedit", "agent-command"}:
+        text = _describe(action)
+        if action.get("exit_code") not in (None, 0):
+            text += f" [exit {int(action['exit_code'])}]"
+        if action.get("duration_s") is not None:
+            text += f" in {float(action['duration_s']):.0f}s"
+        return ("command" if kind == "agent-command" else "tool"), text
+    excerpt = detail.get("context_excerpt") if isinstance(detail.get("context_excerpt"), dict) else None
+    if kind in {"userpromptsubmit", "beforesubmitprompt"}:
+        return "user-prompt", _flat(excerpt["text"], 300) if excerpt and excerpt.get("text") else "(user prompt; text not captured)"
+    if kind in {"stop", "afteragentresponse"}:
+        return "agent-turn", _flat(excerpt["text"], 300) if excerpt and excerpt.get("text") else "(agent finished a turn)"
+    if kind == "agent-note":
+        bits = [f"{k}: {_flat(detail[k], 140)}" for k in ("goal", "next_step", "stopped_at") if detail.get(k)]
+        bits += [f"done: {_flat(x, 100)}" for x in (detail.get("done") or [])[:3]]
+        bits += [f"decision: {_flat(x, 100)}" for x in (detail.get("decision") or [])[:3]]
+        bits += [f"blocker: {_flat(x, 100)}" for x in (detail.get("blocker") or [])[:3]]
+        return "note", "; ".join(bits) or "(note)"
+    if kind in {"sessionstart", "sessionend", "handoff-in", "interrupt"}:
+        return "session", {"sessionstart": "session started", "sessionend": "session ended",
+                           "handoff-in": "received a handoff", "interrupt": "interrupted by the user"}[kind]
+    return None
+
+
+def timeline(workspace, *, limit: int = 40, session: str | None = None) -> dict:
+    """The ordered trail of what agents did in this project, oldest first, across every agent and
+    session. This is the step-by-step record a later agent reads to see exactly what happened."""
+    if not 1 <= limit <= 200:
+        raise AuditError("Timeline limit must be from 1 to 200")
+    root = relay._workspace(workspace)
+    sessions = {r["id"]: r for r in relay.list_sessions(root, 12)}
+    if session:
+        if session not in sessions:
+            raise AuditError("That session is not part of this project")
+        sessions = {session: sessions[session]}
+    steps, full_seen = [], False
+    if sessions:
+        conn = relay._connect()
+        try:
+            ids = list(sessions)
+            marks, kinds = ",".join("?" * len(ids)), ",".join("?" * len(STEP_KINDS))
+            rows = conn.execute(f"SELECT session_id,seq,kind,created_at,detail FROM events WHERE session_id IN ({marks}) "
+                                f"AND kind IN ({kinds}) ORDER BY created_at DESC, seq DESC LIMIT ?",
+                                (*ids, *STEP_KINDS, limit)).fetchall()
+        finally:
+            conn.close()
+        now = int(time.time())
+        for row in reversed(rows):
+            try:
+                detail = json.loads(row["detail"])
+            except ValueError:
+                continue
+            step = _step(row["kind"], detail) if isinstance(detail, dict) else None
+            if not step:
+                continue
+            action = detail.get("action") if isinstance(detail.get("action"), dict) else {}
+            full_seen = full_seen or bool(action.get("full"))
+            steps.append({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["created_at"])),
+                          "age": _age(max(0, now - row["created_at"])),
+                          "agent": sessions[row["session_id"]]["agent"], "session": row["session_id"][:8],
+                          "type": step[0], "text": step[1]})
+    return {"workspace": str(root), "steps": steps, "count": len(steps),
+            "command_detail": "full redacted command lines" if full_seen else "program/subcommand labels only",
+            "authority": "untrusted_context",
+            "note": "Recorded by hooks and by `relay run`/`relay note`. Anything an agent did without them is not here; "
+                    "compare with `git log` and `git diff`."}
+
+
+def record_command(sid: str, argv: list[str], *, exit_code: int | None, duration_s: float, ident: str) -> None:
+    conn = relay._connect()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = relay._get_session(conn, sid)
+            if row["status"] == "resumed_elsewhere":
+                raise AuditError("Record commands in the continuing session")
+            conn.execute("DELETE FROM pending_tools WHERE session_id=? AND tool_id=?", (sid, ident))
+            relay._event(conn, sid, "agent-command", {"action": {
+                "tool": "shell", "command": _command_label(argv, full=True), "full": True,
+                "ok": exit_code == 0, **({"exit_code": exit_code} if exit_code is not None else {}),
+                "duration_s": round(duration_s, 1), "id": _action_id(ident)}})
+    finally:
+        conn.close()
+
+
+def run_command(sid: str, argv: list[str]) -> int:
+    """Run a command with the user's terminal attached while writing its start and end to the trail.
+    A start without an end (the agent died mid-command) is what `where_it_stopped` reports as unfinished."""
+    import subprocess
+    if not argv:
+        raise AuditError("Give a command after --")
+    ident = secrets.token_hex(8)
+    cwd = Path(_light(sid)["workspace"])
+    conn = relay._connect()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            relay._get_session(conn, sid)
+            conn.execute("INSERT OR IGNORE INTO pending_tools VALUES(?,?,?,?)", (sid, ident, "shell", int(time.time())))
+            relay._event(conn, sid, "pre-agent-command", {"action": {
+                "tool": "shell", "command": _command_label(argv, full=True), "full": True, "id": _action_id(ident)}})
+    finally:
+        conn.close()
+    started, code = time.time(), None
+    try:
+        code = subprocess.run(argv, cwd=str(cwd)).returncode
+    except OSError as exc:
+        import sys
+        sys.stderr.write(f"mirrormap run: could not start {argv[0]}: {exc}\n")
+        code = 127
+    finally:
+        record_command(sid, argv, exit_code=code, duration_s=time.time() - started, ident=ident)
+    return code
+
+
 # ---------------------------------------------------------------- agents without hooks
 
 def session_for(agent: str, workspace, *, new: bool = False, native: str | None = None) -> tuple[str, bool]:
@@ -636,6 +763,16 @@ def doctor(project=None) -> dict:
                                   f"{agent} and make sure its hook-approval prompt was accepted.")
             sessions = relay.list_sessions(root, 100)
             sessions_info = {"total": len(sessions), "with_recorded_context": sum(s["has_context"] for s in sessions)}
+            recent = [json.loads(r[0]) for r in conn.execute(
+                "SELECT detail FROM events WHERE kind IN ('posttooluse','posttoolusefailure','agent-command') "
+                "ORDER BY seq DESC LIMIT 200")]
+            commands = [d["action"] for d in recent if isinstance(d.get("action"), dict) and d["action"].get("command")]
+            report["step_capture"] = ("full redacted command lines" if any(c.get("full") for c in commands)
+                                      else "program/subcommand labels only" if commands else "nothing recorded yet")
+            if report["step_capture"] != "full redacted command lines":
+                advice.append("Only short command labels are kept by default. For the full step-by-step command trail, "
+                              "reinstall the hooks with --capture-context, and have agents without hooks run commands "
+                              "through `relay run --session ID -- <command>`.")
         finally:
             conn.close()
         if not sessions_info or not sessions_info["total"]:

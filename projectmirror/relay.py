@@ -885,6 +885,13 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--" + flag, action="append")
     p.add_argument("--stopped-at", dest="stopped_at",
                    help="the exact place you stopped: file, function, command, or failing test")
+    p = cmds.add_parser("timeline", help="ordered step-by-step trail of what every agent did in this project")
+    p.add_argument("--project", default=".")
+    p.add_argument("--limit", type=int, default=40)
+    p.add_argument("--session")
+    p = cmds.add_parser("run", help="run a command and record it (start, end, exit code) in the session trail")
+    p.add_argument("--session", required=True)
+    p.add_argument("argv", nargs=argparse.REMAINDER, help="-- command and arguments")
     p = cmds.add_parser("adopt", help="link a chosen old session to a new agent session; opt-in only")
     p.add_argument("--from", dest="source", required=True)
     p.add_argument("--into", dest="target", required=True)
@@ -983,6 +990,12 @@ def main(argv: list[str] | None = None) -> int:
             record_note(args.session, title=args.title, goal=args.goal, next_step=args.next,
                         done=args.done, decision=args.decision, blocker=args.blocker, stopped_at=args.stopped_at)
             _json({"recorded": True, "session_id": args.session})
+        elif args.command == "timeline":
+            from .relay_sync import timeline
+            _json(timeline(args.project, limit=args.limit, session=args.session))
+        elif args.command == "run":
+            from .relay_sync import run_command
+            return run_command(args.session, [a for i, a in enumerate(args.argv) if not (i == 0 and a == "--")])
         elif args.command == "adopt":
             _json(adopt_session(args.source, args.target, source_stopped=args.confirm_source_stopped))
         elif args.command == "field-check":

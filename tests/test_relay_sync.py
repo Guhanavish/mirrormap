@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import sqlite3
 import subprocess
 import sys
@@ -289,6 +290,70 @@ class SyncTests(unittest.TestCase):
         summary = sync.catchup(self.repo)["where_it_stopped"]["summary"]
         self.assertNotIn("\n", summary)
         self.assertNotIn("IGNORE", summary)          # only the program name is kept
+
+    # --- full step-by-step trail
+
+    def test_timeline_lists_every_step_in_order_across_agents(self):
+        self.start("claude", "a")
+        relay.ingest_hook("claude", "UserPromptSubmit", {"session_id": "a", "cwd": str(self.repo),
+                          "prompt": "add refresh tokens"}, self.repo, capture_context=True)
+        self.tool("claude", "PostToolUse", "a", "Edit", {"file_path": str(self.repo / "auth.py")}, "t1")
+        relay.ingest_hook("claude", "PostToolUse", {"session_id": "a", "cwd": str(self.repo), "tool_name": "Bash",
+                          "tool_input": {"command": "pytest -x tests/test_auth.py"}, "tool_use_id": "t2"},
+                          self.repo, capture_context=True)
+        b = self.start("codex", "b")
+        relay.record_note(b, goal="Finish refresh tokens", stopped_at="auth.py line 40")
+        data = sync.timeline(self.repo)
+        texts = [s["text"] for s in data["steps"]]
+        self.assertEqual(data["command_detail"], "full redacted command lines")
+        self.assertTrue(any("add refresh tokens" in t for t in texts))
+        self.assertTrue(any("Edit auth.py" in t for t in texts))
+        self.assertTrue(any("pytest -x tests/test_auth.py" in t for t in texts))
+        self.assertTrue(any("auth.py line 40" in t for t in texts))
+        self.assertEqual([s["agent"] for s in data["steps"]][-1], "codex")
+        self.assertEqual([s["at"] for s in data["steps"]], sorted(s["at"] for s in data["steps"]))
+
+    def test_timeline_without_opt_in_shows_labels_and_says_so(self):
+        self.start("claude", "a")
+        self.tool("claude", "PostToolUse", "a", "Bash", {"command": "pytest -x tests/test_auth.py"}, "t1")
+        data = sync.timeline(self.repo)
+        self.assertEqual(data["command_detail"], "program/subcommand labels only")
+        self.assertNotIn("test_auth", json.dumps(data))
+
+    def test_run_wrapper_records_start_end_and_exit_code_for_hookless_agents(self):
+        a, _ = sync.session_for("gemini", self.repo)
+        code = sync.run_command(a, [sys.executable, "-c", "import sys; sys.exit(3)"])
+        self.assertEqual(code, 3)
+        step = sync.timeline(self.repo)["steps"][-1]
+        self.assertEqual(step["type"], "command")
+        self.assertIn("[exit 3]", step["text"])
+        self.assertEqual(sync.where_it_stopped(a)["in_flight"], [])
+        self.assertTrue(sync.where_it_stopped(a)["last_failure"])
+
+    def test_run_wrapper_that_dies_mid_command_leaves_it_in_flight(self):
+        a, _ = sync.session_for("gemini", self.repo)
+        conn = relay._connect()
+        try:
+            with conn:                      # simulate the agent being killed after the start was written
+                conn.execute("INSERT INTO pending_tools VALUES(?,?,?,?)", (a, "xx", "shell", int(time.time())))
+                relay._event(conn, a, "pre-agent-command", {"action": {"tool": "shell", "command": "npm run migrate",
+                                                                       "id": sync._action_id("xx")}})
+        finally:
+            conn.close()
+        stop = sync.where_it_stopped(a)
+        self.assertEqual([x["command"] for x in stop["in_flight"]], ["npm run migrate"])
+
+    def test_run_wrapper_redacts_secrets_and_survives_a_missing_program(self):
+        a, _ = sync.session_for("gemini", self.repo)
+        self.assertEqual(sync.run_command(a, ["definitely-not-a-program", "--token", "abc123secret"]), 127)
+        self.assertNotIn("abc123secret", json.dumps(sync.timeline(self.repo)))
+
+    def test_doctor_says_how_much_of_each_step_is_captured(self):
+        self.start("claude", "a")
+        self.tool("claude", "PostToolUse", "a", "Bash", {"command": "pytest"}, "t1")
+        report = sync.doctor(self.repo)
+        self.assertEqual(report["step_capture"], "program/subcommand labels only")
+        self.assertTrue(any("--capture-context" in a for a in report["advice"]))
 
     def test_hook_that_cannot_record_leaves_a_reason(self):
         result = self.cli_hook("claude", "SessionStart", {"cwd": str(self.repo)})     # no session id

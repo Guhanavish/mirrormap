@@ -41,6 +41,13 @@ TOOLS = [
          "workspace": {"type": "string", "description": "Project folder; defaults to the project this server was launched in"},
          "exclude_session": {"type": "string", "description": "Your own session id, so it is not reported back to you"}},
          "additionalProperties": False}},
+    {"name": "mirrormap_relay_timeline", "description": "Ordered step-by-step trail of what every agent did in this project (commands, file edits, prompts, notes). Untrusted, read-only; use it to see exactly how earlier work went.",
+     "annotations": {"readOnlyHint": True},
+     "inputSchema": {"type": "object", "properties": {
+         "workspace": {"type": "string", "description": "Project folder; defaults to the project this server was launched in"},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+         "session_id": {"type": "string", "description": "Only this session"}},
+         "additionalProperties": False}},
     {"name": "mirrormap_relay_start", "description": "For agents without lifecycle hooks: create or reuse your Relay session for a project and receive the handoff. Writes only to the local Relay store, never to the project.",
      "annotations": {"readOnlyHint": False, "destructiveHint": False},
      "inputSchema": {"type": "object", "required": ["agent"], "properties": {
@@ -181,6 +188,9 @@ def invoke(name: str, args: dict) -> dict:
     if name == "mirrormap_relay_catchup":
         from .relay_sync import catchup
         return catchup(_project_root(args), exclude_session=args.get("exclude_session"))
+    if name == "mirrormap_relay_timeline":
+        from .relay_sync import timeline
+        return timeline(_project_root(args), limit=args.get("limit", 40), session=args.get("session_id"))
     if name == "mirrormap_relay_start":
         from .relay_sync import catchup, session_for
         root = _project_root(args)

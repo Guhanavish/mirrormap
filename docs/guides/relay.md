@@ -144,6 +144,23 @@ mirrormap relay note --session <SESSION_ID> --stopped-at "Midway through refresh
 
 This is a record of what the previous agent did, not a statement that the work is correct or complete. Check `git diff` and re-run the tests.
 
+## The full step-by-step trail
+
+```bash
+mirrormap relay timeline --project .          # every command, file edit, prompt and note, oldest first, all agents
+mirrormap relay run --session <SESSION_ID> -- pytest -x   # hookless agents: run a command AND record it
+```
+
+`timeline` is the answer to "what exactly happened, in order". `run` writes the start and the end (with exit code and duration) of a command; if the agent dies mid-command, the start without an end is reported as unfinished. For the **full command lines** (not just labels) and the user's prompts and the agent's replies, install hooks with `--capture-context`:
+
+```bash
+mirrormap relay install-hooks --agent claude --project . --capture-context --apply
+```
+
+Everything recorded is redacted for obvious secrets, but redaction is a guardrail, not a guarantee: keep secrets out of command lines. `relay doctor` reports whether the trail currently holds full commands or labels only.
+
+**What no tool can promise:** an agent that has no hooks and does not use `relay run`/`relay note` leaves no trail, so work it did without them can only be seen through the files and `git`; a host crash can lose the last event; and hidden reasoning is never available. The working tree itself is shared on disk, so file contents are never "lost" in a handoff; what the trail adds is the order, the commands, the failures and the intent.
+
 ## Check that it works
 
 ```bash
@@ -154,7 +171,7 @@ Reports where the store lives, which agents have hooks installed, how many sessi
 
 ## MCP session discovery
 
-The MCP server advertises `mirrormap_relay_catchup` (read-only), `mirrormap_relay_sessions`, `mirrormap_relay_resume`, `mirrormap_relay_start` and `mirrormap_relay_note`. The Relay tools work in the project the server was launched in without any configuration (a home directory or filesystem root is refused); set `MIRRORMAP_ALLOWED_ROOTS` to serve other projects. Audit, report and BOLT tools always need an explicit allowlist. `start` and `note` write only to the Relay store, never to your project, and the server does **not** install hooks or resume coding by itself.
+The MCP server advertises `mirrormap_relay_catchup` and `mirrormap_relay_timeline` (read-only), `mirrormap_relay_sessions`, `mirrormap_relay_resume`, `mirrormap_relay_start` and `mirrormap_relay_note`. The Relay tools work in the project the server was launched in without any configuration (a home directory or filesystem root is refused); set `MIRRORMAP_ALLOWED_ROOTS` to serve other projects. Audit, report and BOLT tools always need an explicit allowlist. `start` and `note` write only to the Relay store, never to your project, and the server does **not** install hooks or resume coding by itself.
 
 ## Troubleshooting
 

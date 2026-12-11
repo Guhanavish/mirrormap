@@ -1,12 +1,12 @@
 # Experimental MCP integration
 
-The built-in server exposes twelve tools over newline-framed JSON-RPC stdio. Audit, report and BOLT tools are **read-only** with respect to your project; the two Relay write tools (`mirrormap_relay_start`, `mirrormap_relay_note`) write only to the Relay store. The three original tools are:
+The built-in server exposes thirteen tools over newline-framed JSON-RPC stdio. Audit, report and BOLT tools are **read-only** with respect to your project; the two Relay write tools (`mirrormap_relay_start`, `mirrormap_relay_note`) write only to the Relay store. The three original tools are:
 
 - `mirrormap_doctor` — local prerequisites.
 - `mirrormap_audit` — inspect only explicitly allowlisted project folders and write outside the project.
 - `mirrormap_read_report` — read a generated report for an allowlisted project.
 
-Relay tools (`mirrormap_relay_catchup`, `_sessions`, `_resume`, `_start`, `_note`) work in the project the server was launched in even without `MIRRORMAP_ALLOWED_ROOTS`; a home directory or filesystem root is refused. Everything else still requires the allowlist.
+Relay tools (`mirrormap_relay_catchup`, `_timeline`, `_sessions`, `_resume`, `_start`, `_note`) work in the project the server was launched in even without `MIRRORMAP_ALLOWED_ROOTS`; a home directory or filesystem root is refused. Everything else still requires the allowlist.
 
 It **cannot** execute application code, deploy, approve plans, or modify inspected files. It is experimental and has not been certified against every agent host. No network listener is started.
 
