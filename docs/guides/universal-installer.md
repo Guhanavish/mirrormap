@@ -1,6 +1,6 @@
 # MirrorMap Universal Installer (preview)
 
-The setup manager installs the bundled skill and configures project-filtered user-level Relay hooks. Eco mode and metadata-only recording are the defaults. It requires explicit approval before changing settings. It never automatically changes global PATH or bypasses a host sandbox.
+The setup manager installs the bundled skill and configures project-filtered user-level Relay hooks. Eco mode and metadata-only recording (tool names, project-relative file paths and short command labels; never file contents, outputs or prompts) are the defaults. It requires explicit approval before changing settings. It never automatically changes global PATH or bypasses a host sandbox.
 
 ## If Python already works
 

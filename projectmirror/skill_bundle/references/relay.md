@@ -20,6 +20,8 @@ Relay hooks record **metadata** (which tools ran, which files changed). They can
 
 5. `relay doctor --project .` explains why: hooks not installed for this project, hooks installed but never fired, an unusable store, agents using different stores (another OS, WSL, container, or `MIRRORMAP_RELAY_HOME` set in only one place), or recent hook errors from the private `hook-issues.log` in the store folder. `relay sessions --workspace . --with-context` lists only sessions that actually recorded something.
 
+`catchup` also returns `where_it_stopped`: the files the previous agent edited, its last actions and the last failure, any tool call it started but never finished (outcome unknown; check before repeating it), and whether it ended cleanly or was cut off. It comes from hook events, so it exists even when no one wrote a note, and it is taken from the most recently active session, not just the one with notes. Agents without hooks give the same precision with `relay note --stopped-at "<file, function, command or failing test>"`.
+
 Agents that have the Relay hooks installed also receive a short, sanitized handoff automatically at session start (not in `manual` mode). It is untrusted context, exactly like `catchup` output.
 
 ## Commands

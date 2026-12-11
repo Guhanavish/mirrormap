@@ -92,9 +92,10 @@ If the project changed since the checkpoint, or if a tool was left in flight, th
 - Provider name, a **hashed** host session identifier, local project root, event type, timestamps, and tool **name/identifier** when supplied by the host.
 - Git branch, HEAD, bounded changed-file paths, status flags and hashes of small files. Paths matching common secret-file patterns are redacted; file contents are never stored. Files larger than 2 MB aren't hashed; scans stop at 100 changed files and then report incomplete coverage.
 - Whether a tool call was begun and later paired with a post-tool event, plus whether a call is still in flight.
+- **Where the agent was working** (so the next agent knows the exact place it stopped without anyone writing a note): for each tool call, the project-relative path of the file touched, whether the call succeeded, and a short **command label** for shell tools (the program and, for tools such as `git` or `npm`, the subcommand: `pytest`, `git commit`, `npm run`). Paths outside the project become `<outside-project>` and credential files such as `.env` or `*.pem` become `<redacted-sensitive-path>`. With the opt-in `--capture-context`, the shell command line is kept as well, secret-redacted and cut at 160 characters.
 - Optional concise user/agent-provided notes: task goal, completed milestones, decisions, blockers, and the next explicit action. These notes are **not** automatically inferred from hidden model reasoning.
 
-**Not recorded:** raw user prompts, assistant thoughts, complete chat transcripts, tool command strings, raw tool outputs, source file contents, environment variables, or private credentials. Minimal credential-assignment redaction is a guardrail, not a perfect secret detector: do not put secrets in `relay note`.
+**Not recorded:** raw user prompts, assistant thoughts, complete chat transcripts, full tool command lines (unless you opted in as above), raw tool outputs, source file contents, environment variables, or private credentials. Minimal credential-assignment redaction is a guardrail, not a perfect secret detector: do not put secrets in `relay note`.
 
 ## Security and reliability boundaries
 
@@ -126,6 +127,22 @@ mirrormap relay note --session <SESSION_ID> --goal "..." --next "..." --done "..
 ```
 
 `--agent` accepts any short lowercase label (`gemini`, `antigravity`, `windsurf`, ...). A session is reused when the same agent worked in the same workspace within six hours.
+
+## See exactly where the last agent stopped
+
+`catchup` includes a `where_it_stopped` block, and the start-of-session brief shows it as a "Where <agent> stopped" line, even when nobody wrote a note. It is built from the most recently active other session in the project (a newer blank session never hides it) and lists:
+
+- the files the agent edited, newest first, and its last few actions (tool, file or command label, success or failure);
+- anything it **started but never finished**, such as a migration or test run that was still going when the session ended, with a warning to check whether it completed before repeating it;
+- the last failed action, and whether the session ended with a finished turn or was cut off mid-work.
+
+Agents without hooks, or agents that want to be more precise, say it directly:
+
+```bash
+mirrormap relay note --session <SESSION_ID> --stopped-at "Midway through refresh() in src/auth.py; test_refresh_expired still fails"
+```
+
+This is a record of what the previous agent did, not a statement that the work is correct or complete. Check `git diff` and re-run the tests.
 
 ## Check that it works
 

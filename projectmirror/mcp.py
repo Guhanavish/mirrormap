@@ -52,6 +52,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["session_id"], "properties": {
          "session_id": {"type": "string"}, "title": {"type": "string"}, "goal": {"type": "string"},
          "next_step": {"type": "string"},
+         "stopped_at": {"type": "string", "description": "The exact place you stopped: file, function, command or failing test"},
          "done": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
          "decision": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
          "blocker": {"type": "array", "items": {"type": "string"}, "maxItems": 20}},
@@ -190,9 +191,9 @@ def invoke(name: str, args: dict) -> dict:
         from .relay import record_note
         from .relay_sync import _light
         _allowlisted(Path(_light(args["session_id"])["workspace"]), relay=True)
-        fields = {k: args.get(k) for k in ("title", "goal", "next_step", "done", "decision", "blocker")}
+        fields = {k: args.get(k) for k in ("title", "goal", "next_step", "done", "decision", "blocker", "stopped_at")}
         if not any(fields.values()):
-            raise AuditError("Provide at least one of title, goal, next_step, done, decision or blocker")
+            raise AuditError("Provide at least one of title, goal, next_step, stopped_at, done, decision or blocker")
         record_note(args["session_id"], **fields)
         return {"recorded": True, "session_id": args["session_id"]}
     if name == "mirrormap_relay_resume":

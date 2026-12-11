@@ -6,7 +6,7 @@ Relay now records a bounded task snapshot with each durable hook event and suppo
 
 ## Start and switch
 
-Install the current source package and explicitly review host hooks as described in [Relay setup](relay.md). Metadata-only remains the default. To opt in to storing bounded, redacted user prompts and available final assistant message excerpts for a project, preview:
+Install the current source package and explicitly review host hooks as described in [Relay setup](relay.md). Metadata-only remains the default (tool names, project-relative file paths and short command labels, never file contents, outputs or prompts). To opt in to storing bounded, redacted user prompts and available final assistant message excerpts for a project, preview:
 
 ```sh
 python -m projectmirror relay install-hooks --agent claude --project /absolute/path/to/project --capture-context

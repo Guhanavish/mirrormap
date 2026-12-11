@@ -375,6 +375,13 @@ def ingest_hook(agent: str, event: str, payload: dict, project: str | Path | Non
                     details["end_reason"] = reason
             if event == "Interrupt":
                 conn.execute("UPDATE sessions SET status=? WHERE id=?", ("interrupted", sid))
+            try:
+                from .relay_sync import extract_action
+                action = extract_action(event, payload, workspace, full_command=bool(capture_context and mode != "manual"))
+            except Exception:           # recording what it was doing must never stop the hook itself
+                action = None
+            if action:
+                details["action"] = action
             snapshot = workspace_snapshot(workspace)
             details["snapshot"] = snapshot
             conn.execute("UPDATE sessions SET snapshot=? WHERE id=?", (_canonical(snapshot), sid))
@@ -449,7 +456,8 @@ def _get_session(conn: sqlite3.Connection, sid: str) -> sqlite3.Row:
 
 def record_note(sid: str, *, title: str | None = None, goal: str | None = None,
                 next_step: str | None = None, done: list[str] | None = None,
-                decision: list[str] | None = None, blocker: list[str] | None = None) -> None:
+                decision: list[str] | None = None, blocker: list[str] | None = None,
+                stopped_at: str | None = None) -> None:
     conn = _connect()
     try:
         with conn:
@@ -471,7 +479,8 @@ def record_note(sid: str, *, title: str | None = None, goal: str | None = None,
                                               "next_step": updates["next_step"],
                                               "done": [_text(v) for v in (done or [])],
                                               "decision": [_text(v) for v in (decision or [])],
-                                              "blocker": [_text(v) for v in (blocker or [])]})
+                                              "blocker": [_text(v) for v in (blocker or [])],
+                                              **({"stopped_at": _text(stopped_at)} if stopped_at else {})})
     finally:
         conn.close()
 
@@ -874,6 +883,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--" + flag)
     for flag in ("done", "decision", "blocker"):
         p.add_argument("--" + flag, action="append")
+    p.add_argument("--stopped-at", dest="stopped_at",
+                   help="the exact place you stopped: file, function, command, or failing test")
     p = cmds.add_parser("adopt", help="link a chosen old session to a new agent session; opt-in only")
     p.add_argument("--from", dest="source", required=True)
     p.add_argument("--into", dest="target", required=True)
@@ -970,7 +981,7 @@ def main(argv: list[str] | None = None) -> int:
                    "checkpoint": checkpoint}[args.command](args.session))
         elif args.command == "note":
             record_note(args.session, title=args.title, goal=args.goal, next_step=args.next,
-                        done=args.done, decision=args.decision, blocker=args.blocker)
+                        done=args.done, decision=args.decision, blocker=args.blocker, stopped_at=args.stopped_at)
             _json({"recorded": True, "session_id": args.session})
         elif args.command == "adopt":
             _json(adopt_session(args.source, args.target, source_stopped=args.confirm_source_stopped))
