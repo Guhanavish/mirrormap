@@ -1,6 +1,6 @@
 # MirrorMap Universal Installer (preview)
 
-The setup manager installs the bundled skill and configures project-filtered user-level Relay hooks. Eco mode and metadata-only recording (tool names, project-relative file paths and short command labels; never file contents, outputs or prompts) are the defaults. It requires explicit approval before changing settings. It never automatically changes global PATH or bypasses a host sandbox.
+The setup manager installs the bundled skill and configures project-filtered user-level Relay hooks. Eco mode is the default. Recording keeps tool names, project-relative file paths and short command labels, plus (unless you pass --no-capture-context) your requests and the agents' final replies; never file contents or tool output. It requires explicit approval before changing settings. It never automatically changes global PATH or bypasses a host sandbox.
 
 ## If Python already works
 
@@ -12,7 +12,7 @@ Install the engine from a reviewed source checkout or with pip:
 
 Use python3 instead of py on macOS/Linux. You do not need the separate Skills CLI command. The engine must be installed in the interpreter, not merely importable from the current source directory, because hooks use isolated Python mode.
 
-Use setup --wizard for an interactive terminal, --auto to select detected local agents, or repeat --agent for several agents. Use --capture-context only with informed consent for bounded redacted excerpts. Select --mode eco, balanced, detailed or manual. Review the printed plan before --apply.
+Use setup --wizard for an interactive terminal, --auto to select detected local agents, or repeat --agent for several agents. Your requests and the agents' final replies are saved locally (bounded, redacted) by default so the next agent can continue without the prompt being retyped; pass --no-capture-context for metadata only. Manual mode never saves them. Select --mode eco, balanced, detailed or manual. Review the printed plan before --apply.
 
 ## Without Python
 

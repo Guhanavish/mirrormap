@@ -27,6 +27,7 @@ MAX_HOOK_BYTES = 1_000_000
 MAX_CHANGED = 100
 MAX_HASH_BYTES = 2_000_000
 MAX_NOTE = 1200
+MAX_REQUEST = 4000
 AGENTS = ("claude", "codex", "cursor")
 # Hook-capable hosts are listed above. Any other agent (Gemini CLI, Antigravity, OpenCode,
 # Cline, ...) can still join through `relay start` / the MCP note tool under its own label.
@@ -54,6 +55,13 @@ def _text(value: str) -> str:
     # Do not turn a common textual credential assignment into an archived secret.
     redacted = SECRET_WORD.sub(lambda m: m.group(1) + "=[REDACTED]", value)
     return redacted[:MAX_NOTE]
+
+
+def _request_text(value: str) -> str:
+    if not isinstance(value, str):
+        raise AuditError("Relay request must be text")
+    from .relay_sync import _redact
+    return _redact(value)[:MAX_REQUEST]
 
 
 def _store_path() -> Path:
@@ -457,7 +465,7 @@ def _get_session(conn: sqlite3.Connection, sid: str) -> sqlite3.Row:
 def record_note(sid: str, *, title: str | None = None, goal: str | None = None,
                 next_step: str | None = None, done: list[str] | None = None,
                 decision: list[str] | None = None, blocker: list[str] | None = None,
-                stopped_at: str | None = None) -> None:
+                stopped_at: str | None = None, request: str | None = None) -> None:
     conn = _connect()
     try:
         with conn:
@@ -480,7 +488,8 @@ def record_note(sid: str, *, title: str | None = None, goal: str | None = None,
                                               "done": [_text(v) for v in (done or [])],
                                               "decision": [_text(v) for v in (decision or [])],
                                               "blocker": [_text(v) for v in (blocker or [])],
-                                              **({"stopped_at": _text(stopped_at)} if stopped_at else {})})
+                                              **({"stopped_at": _text(stopped_at)} if stopped_at else {}),
+                                              **({"request": _request_text(request)} if request else {})})
     finally:
         conn.close()
 
@@ -883,6 +892,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--" + flag)
     for flag in ("done", "decision", "blocker"):
         p.add_argument("--" + flag, action="append")
+    p.add_argument("--request", help="the user's current request, verbatim, so the next agent never needs it re-typed")
     p.add_argument("--stopped-at", dest="stopped_at",
                    help="the exact place you stopped: file, function, command, or failing test")
     p = cmds.add_parser("timeline", help="ordered step-by-step trail of what every agent did in this project")
@@ -911,7 +921,11 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--agent", required=True, choices=AGENTS)
         p.add_argument("--project", required=True)
         p.add_argument("--apply", action="store_true")
-        p.add_argument("--capture-context", action="store_true", help="opt in to bounded redacted user/assistant excerpts")
+        p.add_argument("--capture-context", dest="capture_context", action="store_const", const=True, default=None,
+                       help="save the user's requests and agent replies (bounded, redacted) so the next agent never "
+                            "needs the prompt repeated (the default except in manual mode)")
+        p.add_argument("--no-capture-context", dest="capture_context", action="store_const", const=False,
+                       help="metadata only: do not save prompts or replies")
         p.add_argument("--mode", choices=MODES, default="eco")
     from . import relay_state
     relay_state.add_commands(cmds)
@@ -988,7 +1002,7 @@ def main(argv: list[str] | None = None) -> int:
                    "checkpoint": checkpoint}[args.command](args.session))
         elif args.command == "note":
             record_note(args.session, title=args.title, goal=args.goal, next_step=args.next,
-                        done=args.done, decision=args.decision, blocker=args.blocker, stopped_at=args.stopped_at)
+                        done=args.done, decision=args.decision, blocker=args.blocker, stopped_at=args.stopped_at, request=args.request)
             _json({"recorded": True, "session_id": args.session})
         elif args.command == "timeline":
             from .relay_sync import timeline
@@ -1004,7 +1018,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if report["passed"] else 1
         elif args.command in {"install-hooks", "uninstall-hooks"}:
             _json(modify_hooks(args.agent, args.project, apply=args.apply,
-                               remove=args.command == "uninstall-hooks", capture_context=args.capture_context, mode=args.mode))
+                               remove=args.command == "uninstall-hooks",
+                               capture_context=(args.capture_context if args.capture_context is not None
+                                                else args.mode != "manual"), mode=args.mode))
         return 0
     except (AuditError, OSError, ValueError, sqlite3.Error) as e:
         print(f"Relay error: {e}", file=sys.stderr)

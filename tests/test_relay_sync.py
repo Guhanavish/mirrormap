@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from unittest.mock import patch
 
@@ -171,7 +172,7 @@ class SyncTests(unittest.TestCase):
                           done=["d" * 300] * 3, decision=["x" * 300] * 3, blocker=["b" * 300] * 3)
         b = self.start("codex", "b")
         brief = sync.start_brief(b)
-        self.assertLessEqual(len(brief), 1500)
+        self.assertLessEqual(len(brief), 3200)
         self.assertIn("relay catchup", brief)
         self.assertIn(b, brief)
 
@@ -354,6 +355,99 @@ class SyncTests(unittest.TestCase):
         report = sync.doctor(self.repo)
         self.assertEqual(report["step_capture"], "program/subcommand labels only")
         self.assertTrue(any("--capture-context" in a for a in report["advice"]))
+
+    # --- the same task, in the same order, without retyping the prompt
+
+    def prompt(self, agent, native, text, event="UserPromptSubmit"):
+        key = "prompt"
+        return relay.ingest_hook(agent, event, {"session_id": native, "conversation_id": native, "cwd": str(self.repo),
+                                 key: text}, self.repo, capture_context=True)
+
+    def test_next_agent_gets_the_request_and_the_steps_in_order_without_retyping(self):
+        self.start("claude", "a")
+        request = "Add refresh tokens to the login API.\nKeep the old endpoint working.\nThen update the tests."
+        self.prompt("claude", "a", request)
+        self.tool("claude", "PostToolUse", "a", "Read", {"file_path": str(self.repo / "README.md")}, "r1")
+        self.tool("claude", "PostToolUse", "a", "Edit", {"file_path": str(self.repo / "auth.py")}, "t1")
+        self.tool("claude", "PostToolUseFailure", "a", "Bash", {"command": "pytest"}, "t2")
+        self.tool("claude", "PostToolUse", "a", "Write", {"file_path": str(self.repo / "tokens.py")}, "t3")
+        self.tool("claude", "PreToolUse", "a", "Bash", {"command": "npm run migrate"}, "t4")
+        b = self.start("codex", "b")
+        cont = sync.catchup(self.repo, exclude_session=b)["continuation"]
+        self.assertEqual(cont["request"]["text"], request)
+        self.assertEqual(cont["request"]["agent"], "claude")
+        self.assertEqual(cont["steps_done"], ["Edit auth.py", "Write tokens.py"])        # in order; no reads, no failures
+        self.assertIn("unfinished", cont["request_state"])
+        brief = sync.start_brief(b)
+        self.assertIn("Add refresh tokens to the login API.", brief)
+        self.assertIn("Keep the old endpoint working.", brief)
+        self.assertLess(brief.index("1. Edit auth.py"), brief.index("2. Write tokens.py"))
+        self.assertIn("Do not ask the user to repeat it", brief)
+        self.assertIn("--request", brief)
+
+    def test_a_newer_request_replaces_the_older_one_and_resets_the_steps(self):
+        self.start("claude", "a")
+        self.prompt("claude", "a", "Build the login page")
+        self.tool("claude", "PostToolUse", "a", "Write", {"file_path": str(self.repo / "login.html")}, "t1")
+        self.prompt("claude", "a", "Now add dark mode")
+        self.tool("claude", "PostToolUse", "a", "Edit", {"file_path": str(self.repo / "theme.css")}, "t2")
+        cont = sync.catchup(self.repo)["continuation"]
+        self.assertEqual(cont["request"]["text"], "Now add dark mode")
+        self.assertEqual(cont["steps_done"], ["Edit theme.css"])
+        self.assertEqual(cont["earlier_requests"][0]["text"], "Build the login page")
+
+    def test_finished_turn_is_reported_with_the_agents_last_message(self):
+        self.start("claude", "a")
+        self.prompt("claude", "a", "Fix the typo in README")
+        self.tool("claude", "PostToolUse", "a", "Edit", {"file_path": str(self.repo / "README.md")}, "t1")
+        relay.ingest_hook("claude", "Stop", {"session_id": "a", "cwd": str(self.repo),
+                          "last_assistant_message": "Fixed. Nothing else to do."}, self.repo, capture_context=True)
+        cont = sync.catchup(self.repo)["continuation"]
+        self.assertIn("finished a turn", cont["request_state"])
+        self.assertIn("Nothing else to do", cont["last_agent_message"])
+
+    def test_agent_without_hooks_records_the_request_with_note(self):
+        a, _ = sync.session_for("gemini", self.repo)
+        relay.record_note(a, request="Migrate the database to Postgres, keep SQLite for tests", goal="Postgres migration")
+        sync.run_command(a, [sys.executable, "-c", "pass"])
+        cont = sync.catchup(self.repo)["continuation"]
+        self.assertIn("Migrate the database to Postgres", cont["request"]["text"])
+        self.assertEqual(cont["request"]["source"], "recorded by the agent with --request")
+        self.assertEqual(len(cont["steps_done"]), 1)
+
+    def test_without_saved_prompts_it_says_so_instead_of_inventing_a_request(self):
+        self.start("claude", "a")
+        relay.ingest_hook("claude", "UserPromptSubmit", {"session_id": "a", "cwd": str(self.repo), "prompt": "secret plan"},
+                          self.repo)                                   # capture off
+        cont = sync.catchup(self.repo)["continuation"]
+        self.assertIsNone(cont["request"])
+        self.assertIn("request_hint", cont)
+        self.assertNotIn("secret plan", json.dumps(cont))
+
+    def test_request_text_is_redacted_and_hostile_characters_removed(self):
+        self.start("claude", "a")
+        self.prompt("claude", "a", "Deploy with token=abc123secret and ghp_abcdefghijklmnop1234 now\u202e\x1b[31m")
+        text = sync.catchup(self.repo)["continuation"]["request"]["text"]
+        for bad in ("abc123secret", "ghp_abcdefghijklmnop1234", "\u202e", "\x1b"):
+            self.assertNotIn(bad, text)
+        self.assertIn("Deploy with", text)
+
+    def test_long_request_keeps_head_and_tail(self):
+        self.start("claude", "a")
+        self.prompt("claude", "a", "START " + "x" * 9000 + " END")
+        text = sync.catchup(self.repo)["continuation"]["request"]["text"]
+        self.assertTrue(text.startswith("START"))
+        self.assertTrue(text.endswith("END") or "END" in text[-20:])
+        self.assertLessEqual(len(text), 4000)
+
+    def test_doctor_warns_when_installed_hooks_do_not_save_requests(self):
+        cfg = self.root / "home" / ".claude" / "settings.json"
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command":
+            f"python3 -m projectmirror relay hook --agent claude --event SessionStart --project {self.repo}"}]}]}}))
+        with mock.patch.object(relay, "_config_path", lambda agent: cfg if agent == "claude" else self.root / "none"):
+            report = sync.doctor(self.repo)
+        self.assertTrue(any("do not save the user's requests" in a for a in report["advice"]))
 
     def test_hook_that_cannot_record_leaves_a_reason(self):
         result = self.cli_hook("claude", "SessionStart", {"cwd": str(self.repo)})     # no session id

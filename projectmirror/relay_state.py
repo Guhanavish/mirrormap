@@ -56,9 +56,11 @@ def extract_context(agent, event, payload):
                              "[REDACTED PRIVATE KEY]", cleaned)
             cleaned = re.sub(r"\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,})\b",
                              "[REDACTED TOKEN]", cleaned)
-            truncated = len(cleaned) > relay.MAX_NOTE
+            # The user's own request is the thing a next agent must not need re-typed, so it gets more room.
+            limit = relay.MAX_REQUEST if role == "user" else relay.MAX_NOTE
+            truncated = len(cleaned) > limit
             marker = "\n[... omitted ...]\n"
-            half = (relay.MAX_NOTE - len(marker)) // 2
+            half = (limit - len(marker)) // 2
             excerpt = cleaned[:half] + marker + cleaned[-half:] if truncated else cleaned
             return {"role": role, "text": excerpt, "host": agent, "field": key,
                     "truncated": truncated,

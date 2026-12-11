@@ -6,13 +6,13 @@ Relay now records a bounded task snapshot with each durable hook event and suppo
 
 ## Start and switch
 
-Install the current source package and explicitly review host hooks as described in [Relay setup](relay.md). Metadata-only remains the default (tool names, project-relative file paths and short command labels, never file contents, outputs or prompts). To opt in to storing bounded, redacted user prompts and available final assistant message excerpts for a project, preview:
+Install the current source package and explicitly review host hooks as described in [Relay setup](relay.md). New installs save bounded, redacted user prompts and available final assistant message excerpts (use `--no-capture-context` for metadata only: tool names, project-relative file paths and short command labels). To preview what is installed for a project:
 
 ```sh
 python -m projectmirror relay install-hooks --agent claude --project /absolute/path/to/project --capture-context
 ```
 
-Apply with `--apply` only after reviewing the privacy impact. Repeat for the receiving host if desired. Reinstall without `--capture-context` to disable future excerpt collection. This does not erase old recordings. The capture flag can store sensitive content; redaction is best-effort, not comprehensive. Do not enable on secret-bearing sessions. No transcript files, hidden thoughts, arbitrary tool inputs or outputs are collected. Supported prompt and final-message fields depend on the host version; Cursor uses `afterAgentResponse`. The adapters are not yet live-certified.
+Apply with `--apply` only after reviewing the privacy impact. Repeat for the receiving host if desired. Reinstall with `--no-capture-context` to disable future excerpt collection. This does not erase old recordings. The capture flag can store sensitive content; redaction is best-effort, not comprehensive. Do not enable on secret-bearing sessions. No transcript files, hidden thoughts, arbitrary tool inputs or outputs are collected. Supported prompt and final-message fields depend on the host version; Cursor uses `afterAgentResponse`. The adapters are not yet live-certified.
 
 Work normally. Explicit goal, decisions and task cursor still require a note or save from the user or agent. If an opted-in excerpt contains a labeled "Next:" or "Remaining task:", recovery exposes the most recent matching text as an **unreviewed candidate**. It never becomes a verified next step automatically. The session catalog shows the latest checkpoint ID and stage note or keyword suggestion. The existing resume CLI/MCP brief includes compact persistent context when the journal validates. On a deliberate switch:
 

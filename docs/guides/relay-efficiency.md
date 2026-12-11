@@ -20,7 +20,7 @@ python -m projectmirror relay install-hooks --agent claude --project /absolute/p
 python -m projectmirror relay install-hooks --agent claude --project /absolute/project --mode eco --apply
 ```
 
-Replace the mode or agent as desired. Reinstallation removes recognized older MirrorMap command variants for the same project while preserving unrelated hooks. Excerpt collection remains a separate explicit `--capture-context` opt-in (unavailable in manual mode). No raw transcripts or tool payloads are read. Metadata-only remains the privacy default. Old sessions are readable without rewriting their event journals; newly written delta checkpoints require the upgraded CLI to recover.
+Replace the mode or agent as desired. Reinstallation removes recognized older MirrorMap command variants for the same project while preserving unrelated hooks. Saving your requests and the agents' final replies (`--capture-context`) is on by default for new installs so the next agent can continue the same task; use `--no-capture-context` for metadata only. It is unavailable in manual mode. No raw transcripts or tool payloads are read. Old sessions are readable without rewriting their event journals; newly written delta checkpoints require the upgraded CLI to recover.
 
 ## Efficient handoff
 

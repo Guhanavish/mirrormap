@@ -95,7 +95,9 @@ If the project changed since the checkpoint, or if a tool was left in flight, th
 - **Where the agent was working** (so the next agent knows the exact place it stopped without anyone writing a note): for each tool call, the project-relative path of the file touched, whether the call succeeded, and a short **command label** for shell tools (the program and, for tools such as `git` or `npm`, the subcommand: `pytest`, `git commit`, `npm run`). Paths outside the project become `<outside-project>` and credential files such as `.env` or `*.pem` become `<redacted-sensitive-path>`. With the opt-in `--capture-context`, the shell command line is kept as well, secret-redacted and cut at 160 characters.
 - Optional concise user/agent-provided notes: task goal, completed milestones, decisions, blockers, and the next explicit action. These notes are **not** automatically inferred from hidden model reasoning.
 
-**Not recorded:** raw user prompts, assistant thoughts, complete chat transcripts, full tool command lines (unless you opted in as above), raw tool outputs, source file contents, environment variables, or private credentials. Minimal credential-assignment redaction is a guardrail, not a perfect secret detector: do not put secrets in `relay note`.
+**Saved by default (turn off with `--no-capture-context`):** your requests (up to 4,000 characters, head and tail kept) and the agents' final replies (1,200 characters), redacted for obvious secrets, so the next agent can continue the same task without the prompt being retyped. Redaction is best-effort: do not paste secrets into prompts.
+
+**Not recorded:** assistant thoughts, complete chat transcripts, full tool command lines (unless saved with prompt capture as above), raw tool outputs, source file contents, environment variables, or private credentials. Minimal credential-assignment redaction is a guardrail, not a perfect secret detector: do not put secrets in `relay note`.
 
 ## Security and reliability boundaries
 
@@ -144,6 +146,17 @@ mirrormap relay note --session <SESSION_ID> --stopped-at "Midway through refresh
 
 This is a record of what the previous agent did, not a statement that the work is correct or complete. Check `git diff` and re-run the tests.
 
+## Continue the same task without retyping the prompt
+
+When a new agent starts (or any agent runs `relay catchup`), the `continuation` block holds, in order:
+
+- **the user's request**, verbatim (redacted), from the most recent prompt in any agent, or from `relay note --request "..."` for agents without hooks;
+- **the steps already done** since that request, oldest first: file edits and commands that succeeded. Reads, searches and failed attempts are left out. Failed or unfinished steps appear under `where_it_stopped` so they can be retried;
+- **the request state**: whether the agent finished a turn (with its last message) or was cut off mid-work;
+- an **instruction** to continue from the next step, not to ask for the request again, and to treat a repeat of the request as the same task.
+
+At session start, hook-capable hosts receive this automatically, so typing "continue" (or nothing) is enough. A newer request replaces the older one and restarts the step list; the user's newest message always overrides the record. If prompts were not saved, `continuation.request_hint` says so and `relay doctor` shows the one command that fixes it.
+
 ## The full step-by-step trail
 
 ```bash
@@ -151,10 +164,10 @@ mirrormap relay timeline --project .          # every command, file edit, prompt
 mirrormap relay run --session <SESSION_ID> -- pytest -x   # hookless agents: run a command AND record it
 ```
 
-`timeline` is the answer to "what exactly happened, in order". `run` writes the start and the end (with exit code and duration) of a command; if the agent dies mid-command, the start without an end is reported as unfinished. For the **full command lines** (not just labels) and the user's prompts and the agent's replies, install hooks with `--capture-context`:
+`timeline` is the answer to "what exactly happened, in order". `run` writes the start and the end (with exit code and duration) of a command; if the agent dies mid-command, the start without an end is reported as unfinished. Full command lines (not just labels), your prompts and the agent's replies are saved when hooks are installed with prompt capture, which is the default; to switch it on for hooks installed earlier, reinstall:
 
 ```bash
-mirrormap relay install-hooks --agent claude --project . --capture-context --apply
+mirrormap relay install-hooks --agent claude --project . --apply        # add --no-capture-context for metadata only
 ```
 
 Everything recorded is redacted for obvious secrets, but redaction is a guardrail, not a guarantee: keep secrets out of command lines. `relay doctor` reports whether the trail currently holds full commands or labels only.

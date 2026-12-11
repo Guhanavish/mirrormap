@@ -297,7 +297,7 @@ def wizard(args):
     raw=input("Agents (codex, claude, cursor; comma separated): ").strip()
     agents=[a.strip().lower() for a in raw.split(",") if a.strip()] or candidates
     mode=input("Mode [eco]: ").strip().lower() or "eco"
-    capture=input("Capture bounded conversation excerpts? [y/N]: ").strip().lower()=="y"
+    capture=mode!="manual" and input("Save your requests and agent replies locally so the next agent never needs the prompt repeated? [Y/n]: ").strip().lower()!="n"
     preview=setup(args.project,agents,mode=mode,capture=capture)
     print(json.dumps(preview,ensure_ascii=False,indent=2))
     if input("Apply these local settings? [y/N]: ").strip().lower()!="y":
@@ -315,7 +315,10 @@ def main(argv=None):
             cmd.add_argument("--agent",choices=relay.AGENTS,action="append",default=[])
             cmd.add_argument("--auto",action="store_true",help="select detected local agents")
             cmd.add_argument("--mode",choices=MODES,default="eco")
-            cmd.add_argument("--capture-context",action="store_true")
+            cmd.add_argument("--capture-context",dest="capture_context",action="store_const",const=True,default=None,
+                             help="save your requests and agent replies (bounded, redacted) so the next agent never needs the prompt repeated; this is the default except in manual mode")
+            cmd.add_argument("--no-capture-context",dest="capture_context",action="store_const",const=False,
+                             help="metadata only: do not save prompts or replies")
             cmd.add_argument("--apply",action="store_true")
             if name=="setup":
                 cmd.add_argument("--wizard",action="store_true")
@@ -329,7 +332,8 @@ def main(argv=None):
             agents=args.agent
             if args.auto:
                 agents=list(dict.fromkeys(agents+[x["agent"] for x in diagnostics()["agents"] if x["detected"]]))
-            result=setup(args.project,agents,mode=args.mode,capture=args.capture_context,
+            result=setup(args.project,agents,mode=args.mode,
+                         capture=args.capture_context if args.capture_context is not None else args.mode!="manual",
                          apply=args.apply,action=args.command)
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return 0
